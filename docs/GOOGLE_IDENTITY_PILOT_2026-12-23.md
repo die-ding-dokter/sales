@@ -9,7 +9,7 @@ The owner configured a separate development Google OAuth Web client for localhos
 | Head Office test identity | PASS — Google identity validated and approved account matched | Owner-provided result screenshot |
 | QA-001 test identity | PASS — Google identity validated and approved account matched | Owner-provided result screenshot |
 | QA-002 test identity | PASS — Google identity validated and approved account matched | Owner-provided result screenshot |
-| QA-001 test challenge with QA-002 Google identity | Rejected, as expected | Owner reported rejection |
+| QA-001 test challenge with QA-002 Google identity | Rejected, as expected | Owner-provided result screenshot confirms rejection |
 
 The temporary private Windows PowerShell localhost diagnostic used Google's development `tokeninfo` endpoint plus an expiring nonce and approved-email match. Three accounts passed; the deliberately wrong account was rejected. This is evidence of live Google sign-in and account matching in the diagnostic, not proof of full portal authentication, data isolation, invitation redemption against a persistent backend, or production readiness.
 
