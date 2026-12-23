@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Die Ding Dokter | Development workspace</title>
+<link rel="stylesheet" href="/auth-ui.css">
+<script type="module" src="/auth-ui.js"></script>
+</head>
+<body>
+<header><div class="container header"><div class="name">Die Ding Dokter <span>Development workspace</span></div><button id="logout" class="secondary" hidden>Sign out</button></div></header>
+<main class="container">
+  <section id="loading" class="panel" aria-live="polite">Checking your session…</section>
+  <section id="login" class="panel login" hidden>
+    <h1>Sign in</h1>
+    <p>Use the Google account approved by Head Office. If activating for the first time, enter the invitation provided to you.</p>
+    <div id="invitation-entry"><label for="invitation">Invitation code <span class="muted">(first sign-in only)</span></label>
+    <input id="invitation" type="password" autocomplete="off" spellcheck="false" maxlength="43"></div>
+    <button type="button" id="begin-login">Continue to Google sign-in</button>
+    <div id="google-button" class="google-button"></div>
+    <p class="message" id="login-message" aria-live="polite"></p>
+    <button type="button" id="retry" class="secondary" hidden>Restart sign-in</button>
+    <details><summary>Development privacy notice</summary><p>This local test uses your verified Google email and account identifier to match an invitation and maintain an authenticated session. It uses a private local test database; Google credentials and session values are not displayed or retained in browser storage. No production records, Gmail, Drive or workbook access is requested. Contact Head Office about test-account data.</p></details>
+  </section>
+  <section id="workspace" hidden>
+    <div class="intro"><div><h1 id="workspace-heading"></h1><p id="whoami"></p></div><span class="pill" id="role"></span></div>
+    <p id="workspace-message" class="message" aria-live="polite"></p>
+    <section id="associate" class="panel" hidden>
+      <h2>Associate workspace</h2><p>Authentication is active. Sales and service-ticket data are not connected in this development build.</p>
+      <strong>Allocated territories</strong><p id="territories"></p>
+    </section>
+    <section id="admin" hidden>
+      <div class="grid">
+        <div class="panel">
+          <h2>Register approved associate</h2>
+          <form id="register">
+            <label for="name">Name</label><input id="name" required maxlength="160" autocomplete="off">
+            <label for="email">Approved Gmail address</label><input id="email" type="email" required maxlength="254" autocomplete="off">
+            <label for="new-territories">Territories <span class="muted">(comma-separated)</span></label><input id="new-territories" maxlength="300" autocomplete="off">
+            <button type="submit">Register associate</button>
+          </form>
+        </div>
+        <div class="panel invite" hidden id="invite-panel">
+          <h2>Private invitation</h2>
+          <p id="invite-description"></p>
+          <label for="invite-link">Development invitation link</label>
+          <input id="invite-link" type="password" readonly autocomplete="off">
+          <button type="button" id="copy-invite">Copy private link</button>
+          <button type="button" id="clear-invite" class="secondary">Clear invitation</button>
+          <small>This localhost link works only on this development machine. Do not post publicly. Real associate delivery will be enabled after hosting review.</small>
+        </div>
+      </div>
+      <section class="panel accounts"><div class="section-head"><h2>Approved users</h2><button id="refresh-users" class="secondary">Refresh</button></div><div class="table-wrap"><table><thead><tr><th>Name / email</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody id="users"></tbody></table></div></section>
+      <section class="panel"><div class="section-head"><h2>Access audit</h2><button id="refresh-audit" class="secondary">View audit</button></div><div id="audit" class="audit"></div></section>
+    </section>
+  </section>
+</main>
+</body>
+</html>
