@@ -17,7 +17,7 @@ async function setup(t){
     return new Promise((resolve,reject)=>{
       const data=payload===undefined?undefined:JSON.stringify(payload);
       const req=request({hostname:'127.0.0.1',port,path,method,headers:{Host:host,Origin:from,Cookie:cookies,...(data?{'Content-Type':'application/json','Content-Length':Buffer.byteLength(data)}:{})}},res=>{
-        const chunks=[];res.on('data',d=>chunks.push(d));res.on('end',()=>resolve({status:res.statusCode,body:JSON.parse(Buffer.concat(chunks)),cookies:res.headers['set-cookie']??[],headers:res.headers}));
+        const chunks=[];res.on('data',d=>chunks.push(d));res.on('end',()=>resolve({status:res.statusCode,body:res.headers['content-type']?.startsWith('application/json')?JSON.parse(Buffer.concat(chunks)):Buffer.concat(chunks).toString('utf8'),cookies:res.headers['set-cookie']??[],headers:res.headers}));
       });req.on('error',reject);req.end(data);
     });
   }
@@ -59,4 +59,25 @@ test('head office registers, invites, associate redeems; admin routes denied to 
 test('challenge cannot be redeemed without browser-binding cookie',async t=>{
   const {call,root}=await setup(t),c=await call('/api/auth/challenge',{method:'POST',payload:{}}),r=await call('/api/auth/login',{method:'POST',payload:{credential:'admin',nonce:c.body.nonce,invitation:root.invitation.token}});
   assert.equal(r.status,400);assert.equal(r.body.error,'INVALID_CHALLENGE');
+});
+
+test('loopback UI serves only explicit no-store assets with restrictive policy; no database or source exposure',async t=>{
+  const {call}=await setup(t);
+  for (const [path,kind] of [['/','text/html'],['/auth-ui.js','text/javascript'],['/auth-ui.css','text/css']]){
+    const r=await call(path);
+    assert.equal(r.status,200);
+    assert.match(r.headers['content-type'],new RegExp('^'+kind));
+    assert.equal(r.headers['cache-control'],'no-store');
+    assert.match(r.headers['content-security-policy'],/frame-ancestors 'none'/);
+    assert.match(r.headers['content-security-policy'],/script-src 'self' https:\/\/accounts.google.com\/gsi\/client/);
+    assert.equal(r.headers['cross-origin-opener-policy'],'same-origin-allow-popups');
+  }
+  assert.equal((await call('/persistent-auth.mjs')).status,404);
+  assert.equal((await call('/db.sqlite')).status,404);
+  assert.equal((await call('/?invite=secret')).status,400);
+  const html=(await call('/')).body;
+  assert.match(html,/<script type="module" src="\/auth-ui.js"><\/script>/);
+  assert.doesNotMatch(html,/https:\/\/accounts.google.com\/gsi\/client/);
+  assert.match(html,/id="admin" hidden/);
+  assert.match(html,/id="workspace" hidden/);
 });
