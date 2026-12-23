@@ -1,9 +1,23 @@
 // Loopback-only development HTTP adapter; NOT for production or public hosting.
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { AuthError } from './persistent-auth.mjs';
 
 const COOKIE='ddd_dev_session', BINDING='ddd_dev_binding';
+const frontend = new Map([
+  ['/', ['text/html', 'auth-ui.html']],
+  ['/auth-ui.js', ['text/javascript', 'auth-ui.js']],
+  ['/auth-ui.css', ['text/css', 'auth-ui.css']]
+]);
+function serveFrontend(res,path){
+  const [type,file]=frontend.get(path);
+  const bytes=readFileSync(new URL(file,import.meta.url));
+  res.writeHead(200,{'Content-Type':type+'; charset=utf-8','Content-Length':bytes.length,'Cache-Control':'no-store',
+    'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer-when-downgrade','Cross-Origin-Opener-Policy':'same-origin-allow-popups',
+    'Content-Security-Policy':"default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; img-src 'self' data:; connect-src 'self' https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"});
+  res.end(bytes);
+}
 const opaque=()=>randomBytes(32).toString('base64url');
 const validToken=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{43}$/.test(s);
 const allowedAddresses=new Set(['127.0.0.1','::1','::ffff:127.0.0.1']);
@@ -48,6 +62,7 @@ export function createDevAuthServer({service,clientId,origin='http://localhost:5
       const requestUrl=new URL(req.url,origin);
       if(requestUrl.origin!==origin||requestUrl.search||requestUrl.hash){respond(res,400,{error:'INVALID_REQUEST'});return;}
       const path=requestUrl.pathname, cookies=readCookies(req),session=cookies.get(COOKIE);
+      if(req.method==='GET'&&frontend.has(path)){serveFrontend(res,path);return;}
       if(req.method==='GET'&&path==='/api/auth/config'){respond(res,200,{clientId,development:true});return;}
       if(req.method==='GET'&&path==='/api/auth/session'){respond(res,200,{actor:service.session(session)});return;}
       if(req.method==='GET'&&path==='/api/admin/users'){respond(res,200,{users:service.users(session)});return;}
