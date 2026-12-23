@@ -11,7 +11,7 @@ npm ci
 node --test prototype/invitation-auth/*.test.mjs
 ```
 
-Fourteen new tests passed on Node 24: 10 persistence/policy tests and 4 real HTTP transport tests with synthetic identities, including one signed JOSE fixture token test. The 12 previous isolated tests remain separate. Two independent connections to one SQLite file are tested; this is **not** distributed multi-host concurrency certification.
+The combined automated suite now passes **27 tests on Node 24**: 12 earlier tests, 10 persistence/policy tests, 5 HTTP tests (including explicit frontend asset serving). A signed JOSE fixture token is tested separately from the simulated browser identity provider. A further Chromium browser smoke test also passed (see below). Two independent connections to one SQLite file are tested; this is **not** distributed multi-host concurrency certification.
 
 ## Local development (operator only)
 
@@ -28,7 +28,23 @@ node prototype/invitation-auth/run-dev-auth.mjs bootstrap
 node prototype/invitation-auth/run-dev-auth.mjs
 ```
 
-The first command outputs a one-time bootstrap invitation to the private operator terminal. Do not redirect to a log or paste into a public issue. The server listens only on loopback at port 5173; no browser UI yet. A genuine login still needs browser integration with Google Identity Services, a server-created nonce, cookie-bound challenge, private invitation and real account test. The HTTP cookie is not marked Secure only because this local development listener is HTTP-only and loopback. No production credentials or real customer records may be stored here.
+The first command outputs a one-time bootstrap invitation to the private operator terminal. Do not redirect to a log or paste into a public issue. The server listens only on loopback at port 5173. Open http://localhost:5173 on the development machine. Enter the private bootstrap invitation, then continue to Google sign-in with the matching approved account. The first activation binds the Google subject to the registered account; subsequent sign-ins need no invitation. A real Google sign-in through this new browser UI remains untested. The HTTP cookie is not marked Secure only because this local development listener is HTTP-only and loopback. No production credentials or real customer records may be stored here.
+
+## Browser workflow (development checkpoint, 23 December 2026)
+
+- The loopback service serves the standalone development UI, not the Microsoft production portal.
+- Head Office registers an associate with an approved Gmail address and territory list. The browser UI only registers associates; creating additional Head Office administrators is not presented in this interface. The administrator-only backend retains its existing role support.
+- Head Office creates a private, expiring, one-use invitation link. The link uses a URL fragment so the token is not part of the HTTP request, and the browser removes the fragment before loading Google Identity Services. Copy and deliver the link privately; there is no automatic email sender. A localhost URL is only usable on the development machine; do not send actual associates these links.
+- The server independently checks identity, invitation, session and role. The client never chooses an authenticated role. A full page navigation after successful login unloads the external sign-in script before rendering private workspace data. Association, session and invitation controls are tested with synthetic identity fixtures.
+- Head Office may replace invitations and suspend or revoke associates. There is no reinstatement interface yet. Access invalidation is enforced on the server; a previously opened screen clears on next validation or protected request. The audit is visible to Head Office only.
+- The browser smoke test is opt-in because the default Node suite has no browser dependency. On a development machine only, install Playwright and Chromium in a disposable test environment, not on Clarice. Run:
+
+```sh
+# With Playwright and a compatible Chromium installed in the dev test environment:
+DDD_TEST_CHROMIUM=/path/to/chromium node --test prototype/invitation-auth/auth-ui.browser-smoke.mjs
+```
+
+The smoke test passed in headless Chromium using a mocked GIS script and isolated test DB: bootstrap, registration, invitation creation, mismatched Google identity rejection, successful associate activation, re-used invitation rejection, admin API denial, session persistence on reload, logout, re-login, suspension and audit display. The actual Google popup, browser policies on Clarice, hosted HTTPS, real invitation delivery and live operational authentication are **not certified** by this test. Google Identity Services setup reference: https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid
 
 ## Endpoints
 
@@ -44,9 +60,9 @@ All POST requests require exact same-origin JSON. The loopback adapter rejects n
 
 ## Not yet production-ready
 
-- Wire the development browser login, admin invitation delivery and real test accounts. Existing Microsoft front end is untouched.
+- Validate the new standalone UI with genuine test Google accounts in a suitable isolated environment. Integrate it with the actual operations portal only after verification; existing Microsoft front end is untouched.
 - Implement reviewed production HTTPS adapter with Secure cookies, rate limiting/abuse controls, secure secrets, backup, encrypted storage, recovery, authoritative account management, role/territory updates and reinstatement, and suitable hosting. Chose SQLite for local transactional testing only; not a multi-host service or approval of a paid service.
-- In production, an invitation link must avoid exposing raw tokens in request logs, referrers or third-party analytics. Current operator-only invitation token is returned once and requires manual private delivery; link UI/email delivery not implemented.
+- Review production invitation delivery and prevent raw tokens appearing in browser history, logs, email link tracking, clipboard history, referrers or analytics. Current private fragment link UI is local-only and manual; automated email delivery is not implemented.
 - Write/read scope and field-level data projections still need actual ticket adapter, synthetic development records, and full integration acceptance tests. No access to production or grants to actual associates.
 - Publish accurate privacy policy and enforce data handling obligations.
 - Keep main and Google Drive fallback intact. Do not merge or deploy before review.
