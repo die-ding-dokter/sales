@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DomainError, hasRole, type Actor } from './model';
+import { DomainError, hasRole, type Actor } from './model.js';
 
 export const customerSchema = z.object({
   name: z.string().trim().min(1).max(160),
