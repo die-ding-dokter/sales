@@ -31,7 +31,8 @@ export function priceProduct(p: ProductInput) {
   const laptop = p.productClass==='New laptop'||p.productClass==='Refurbished laptop';
   const bp=p.markupOverrideBp??(p.productClass==='Hardware/accessory'?RULES.accessoryMarkupBp:RULES.laptopMarkupBp);
   demand(Number.isInteger(bp)&&bp>=0&&bp<=10000,'Invalid markup');
-  const reserveCents=p.delivery==='Standard'?RULES.reserveCents:0;
+  // Confirmed 28 Dec: pooled courier reserve applies even if supplier freight is included.
+  const reserveCents=RULES.reserveCents;
   const landedCents=cents(p.costCents+reserveCents);
   // Use exact integer basis-point numerator before rounding the retail price.
   const cappedNumerator=Math.min(landedCents*bp,RULES.maxProfitCents*10000);

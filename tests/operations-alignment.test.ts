@@ -7,7 +7,14 @@ const p:ProductInput={internalSku:'SUP-FIXTURE',supplierCode:'SUP',supplierSku:'
 test('V7 markup, reserve, cap, rounding, commission and delivery-inclusive pricing',()=>{
   assert.deepEqual(priceProduct(p),{reserveCents:15000,landedCents:1015000,retailCents:1165000,profitCents:150000,commissionBp:2000,commissionCents:30000,markupBp:1500});
   const accessory=priceProduct({...p,productClass:'Hardware/accessory',costCents:40000,delivery:'Included'});
-  assert.equal(accessory.retailCents,50000);assert.equal(accessory.commissionCents,1500);
+  assert.equal(accessory.reserveCents,15000);assert.equal(accessory.retailCents,68800);assert.equal(accessory.commissionCents,2070);
+  const standardAccessory=priceProduct({...p,productClass:'Hardware/accessory',costCents:40000,delivery:'Standard'});
+  assert.equal(standardAccessory.reserveCents,15000);assert.equal(standardAccessory.landedCents,55000);
+  assert.equal(standardAccessory.retailCents,68800);assert.equal(standardAccessory.profitCents,13800);
+  assert.equal(standardAccessory.commissionCents,2070);
+  const includedRefurb=priceProduct({...p,productClass:'Refurbished laptop',delivery:'Included'});
+  assert.equal(includedRefurb.reserveCents,15000);assert.equal(includedRefurb.landedCents,1015000);
+
   const fractional=priceProduct({...p,costCents:1000099});assert.ok(fractional.profitCents<=150000);
   assert.equal(priceProduct({...p,productClass:'Desktop/other system'}).commissionCents,null);
 });
