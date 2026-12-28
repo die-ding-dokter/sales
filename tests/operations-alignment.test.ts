@@ -16,7 +16,9 @@ test('V7 markup, reserve, cap, rounding, commission and delivery-inclusive prici
   assert.equal(includedRefurb.reserveCents,15000);assert.equal(includedRefurb.landedCents,1015000);
 
   const fractional=priceProduct({...p,costCents:1000099});assert.ok(fractional.profitCents<=150000);
-  assert.equal(priceProduct({...p,productClass:'Desktop/other system'}).commissionCents,null);
+  const desktop=priceProduct({...p,productClass:'Desktop/other system',description:'Fictional complete desktop'});
+  assert.equal(desktop.markupBp,1500);assert.equal(desktop.commissionBp,2000);assert.equal(desktop.commissionCents,30000);
+  assert.equal(approvedProduct({...p,productClass:'Desktop/other system',description:'Fictional complete desktop'},today).commissionCents,30000);
 });
 test('export only fresh approved, in-stock and uniquely coded catalogue entries without private costs',()=>{
   assert.deepEqual(customerCatalogue([p],today),[{salesCode:p.salesCode,description:p.description,retailCents:1165000,availability:'Available',validUntil:'2027-01-04'}]);

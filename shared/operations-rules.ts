@@ -28,7 +28,7 @@ export function priceProduct(p: ProductInput) {
   demand(['New laptop','Refurbished laptop','Desktop/other system','Hardware/accessory'].includes(p.productClass),'Product class requires review');
   demand(p.delivery==='Standard'||p.delivery==='Included','Delivery treatment requires review');
   demand(cents(p.costCents)>0,'Positive supplier cost required');
-  const laptop = p.productClass==='New laptop'||p.productClass==='Refurbished laptop';
+  const completeSystem = p.productClass==='New laptop'||p.productClass==='Refurbished laptop'||p.productClass==='Desktop/other system';
   const bp=p.markupOverrideBp??(p.productClass==='Hardware/accessory'?RULES.accessoryMarkupBp:RULES.laptopMarkupBp);
   demand(Number.isInteger(bp)&&bp>=0&&bp<=10000,'Invalid markup');
   // Confirmed 28 Dec: pooled courier reserve applies even if supplier freight is included.
@@ -39,8 +39,8 @@ export function priceProduct(p: ProductInput) {
   const retailCents=Math.min(Math.ceil((landedCents*10000+cappedNumerator)/1000000)*100,
     Math.floor((landedCents+RULES.maxProfitCents)/100)*100);
   const profitCents=retailCents-landedCents;
-  // Desktop/other remains blocked, as the V7 commission formula has no rate.
-  const commissionBp=laptop?RULES.laptopCommissionBp:p.productClass==='Hardware/accessory'?RULES.accessoryCommissionBp:null;
+  // Confirmed 28 Dec: complete desktops, laptops and refurbished systems share the 20% rate.
+  const commissionBp=completeSystem?RULES.laptopCommissionBp:p.productClass==='Hardware/accessory'?RULES.accessoryCommissionBp:null;
   const commissionCents=commissionBp===null?null:percent(Math.max(0,profitCents),commissionBp);
   return {reserveCents,landedCents,retailCents,profitCents,commissionBp,commissionCents,markupBp:bp};
 }
