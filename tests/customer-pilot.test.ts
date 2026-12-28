@@ -14,7 +14,7 @@ const identities={
   one:{email:'assoc1.fixture@gmail.com',subject:'fixture-one',emailVerified:true},
   two:{email:'assoc2.fixture@gmail.com',subject:'fixture-two',emailVerified:true}
 };
-const sample={name:'Fixture Customer',email:'customer@example.test',phone:'0123456789',kind:'Individual'};
+const sample={name:'Fixture Customer',email:'customer@example.test',phone:'0123456789',kind:'Individual',customerType:'Private',contactPerson:'Fixture Contact',province:'Gauteng',deliveryAddress:'Fixture site',billingAddress:'Fixture billing',status:'Lead',followUpDate:'2027-01-04',notes:'Fixture notes'};
 type Reply={status:number; body:any; cookies:string[]; headers:import('node:http').IncomingHttpHeaders};
 
 test('real invitation sessions protect persistent customer HTTP routes and audit',async t=>{
@@ -75,6 +75,7 @@ test('real invitation sessions protect persistent customer HTTP routes and audit
   const c=created.body.customer;
   assert.match(c.code,/^DDD-C-[0-9A-F]{16}$/);
   assert.equal(c.version,1);
+  for(const field of ['customerType','contactPerson','province','deliveryAddress','billingAddress','status','followUpDate','notes'] as const) assert.equal(c[field],sample[field]);
   assert.equal('ownerId' in c,false);
   assert.equal('tenantId' in c,false);
   const own=await call(prefix+'/search',{query:c.code.toLowerCase()},one.cookie);
@@ -105,3 +106,4 @@ test('real invitation sessions protect persistent customer HTTP routes and audit
   assert.equal((await call('/api/auth/logout',{},two.cookie)).status,200);
   assert.equal((await call(prefix+'/search',{query:c.code},two.cookie)).status,401);
 });
+

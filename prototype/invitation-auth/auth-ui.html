@@ -47,10 +47,17 @@
           <p class="muted">Register only if the customer does not already exist in your results. Contact Head Office for a possible record held by another associate.</p>
           <form id="customer-create" autocomplete="off">
             <label for="customer-name">Customer / business name</label><input id="customer-name" maxlength="160" required>
-            <label for="customer-kind">Customer type</label><select id="customer-kind"><option>Individual</option><option>Business</option></select>
+            <label for="customer-kind">Customer type</label><select id="customer-kind"><option value="Private">Private</option><option>Business</option><option>SLA Retainer</option><option>Other</option></select>
+            <label for="customer-contact">Contact person</label><input id="customer-contact" maxlength="160">
             <label for="customer-email">Email address</label><input id="customer-email" type="email" maxlength="254">
             <label for="customer-phone">Telephone number</label><input id="customer-phone" type="tel" maxlength="40">
             <small>Provide at least an email address or telephone number.</small>
+            <label for="customer-province">Province</label><select id="customer-province"><option value="">Select province</option><option>Eastern Cape</option><option>Free State</option><option>Gauteng</option><option>KwaZulu-Natal</option><option>Limpopo</option><option>Mpumalanga</option><option>Northern Cape</option><option>North West</option><option>Western Cape</option></select>
+            <label for="customer-delivery">Delivery / site address</label><input id="customer-delivery" maxlength="500">
+            <label for="customer-billing">Billing address</label><input id="customer-billing" maxlength="500">
+            <label for="customer-status">Status</label><select id="customer-status"><option>Lead</option><option>Active</option><option>Inactive</option></select>
+            <label for="customer-follow-up">Follow-up date</label><input type="date" id="customer-follow-up">
+            <label for="customer-notes">Notes</label><input id="customer-notes" maxlength="2000">
             <div class="customer-actions"><button type="submit">Register customer</button><button id="customer-cancel" type="button" class="secondary">Cancel</button></div>
           </form>
           <p id="customer-create-message" class="message" role="status"></p>
@@ -93,3 +100,4 @@
 </main>
 </body>
 </html>
+

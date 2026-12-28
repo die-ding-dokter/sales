@@ -210,7 +210,7 @@ function resetCustomers(){
 function selectCustomer(customer){
   $('customer-create').reset();show('customer-create-panel',false);message('customer-create-message');
   message('selected-name',customer.name);message('selected-code',customer.code);
-  message('selected-contact',[customer.kind,customer.email,customer.phone].filter(Boolean).join('\n'));
+  message('selected-contact',[customer.customerType??customer.kind,customer.contactPerson,customer.email,customer.phone,customer.province,customer.deliveryAddress,customer.billingAddress,customer.status,customer.followUpDate,customer.notes].filter(Boolean).join('\n'));
   show('customer-selected');
 }
 function renderCustomerResults(customers){
@@ -256,7 +256,7 @@ $('customer-cancel').addEventListener('click',()=>{
 $('customer-clear').addEventListener('click',clearCustomerSelection);
 $('customer-create').addEventListener('submit',async event=>{
   event.preventDefault();if(!actor||!customerEnabled||customerBusy)return;
-  const payload={name:$('customer-name').value.trim(),kind:$('customer-kind').value,email:$('customer-email').value.trim(),phone:$('customer-phone').value.trim()};
+  const payload={name:$('customer-name').value.trim(),kind:$('customer-kind').value==='Private'?'Individual':'Business',customerType:$('customer-kind').value,contactPerson:$('customer-contact').value.trim(),...($('customer-province').value?{province:$('customer-province').value}:{}),deliveryAddress:$('customer-delivery').value.trim(),billingAddress:$('customer-billing').value.trim(),status:$('customer-status').value,followUpDate:$('customer-follow-up').value,notes:$('customer-notes').value.trim(),email:$('customer-email').value.trim(),phone:$('customer-phone').value.trim()};
   if(!payload.name||(!payload.email&&!payload.phone)){message('customer-create-message','Enter a name and at least one contact method.');return;}
   const epoch=profileEpoch;customerLock(true);message('customer-create-message','Registering customer…');
   try{
@@ -291,3 +291,4 @@ async function checkSession(){
 window.addEventListener('focus',()=>{if(actor)checkSession();});
 window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
 checkSession();
+

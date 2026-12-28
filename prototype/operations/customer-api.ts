@@ -4,7 +4,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { z, ZodError } from 'zod';
-import { createCustomer, canSeeCustomer, type Customer } from '../../shared/customer.js';
+import { createCustomer, canSeeCustomer, customerDetailsSchema, type Customer } from '../../shared/customer.js';
 import { actorFromSession } from '../../shared/session-actor.js';
 import { DomainError, hasRole } from '../../shared/model.js';
 
@@ -12,18 +12,21 @@ type Auth = { session(token: string): unknown };
 type Result = { status: number; body: unknown };
 type Row = { id: string; code: string; tenant_id: string; owner_id: string;
   name: string; email: string; phone: string; kind: Customer['kind'];
-  created_at: string; updated_at: string; version: number };
+  created_at: string; updated_at: string; version: number; details_json: string };
 const routePrefix = '/api/operations/customers';
 const querySchema = z.object({ query: z.string().trim().min(2).max(160) }).strict();
 const auditSchema = z.object({ after: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional() }).strict();
 const normal = (value: string) => value.normalize('NFKC').toLowerCase();
+// Whitelist persisted optional metadata; no arbitrary JSON keys cross the API.
+const readDetails = (r: Row) => customerDetailsSchema.parse(JSON.parse(r.details_json));
 const toCustomer = (r: Row): Customer => ({
   id:r.id, tenantId:r.tenant_id, ownerId:r.owner_id, name:r.name, email:r.email,
-  phone:r.phone, kind:r.kind, createdAt:r.created_at, updatedAt:r.updated_at, version:r.version
+  phone:r.phone, kind:r.kind, ...readDetails(r), createdAt:r.created_at, updatedAt:r.updated_at, version:r.version
 });
 const view = (r: Row, admin: boolean) => ({
   id:r.id, code:r.code, name:r.name, email:r.email, phone:r.phone, kind:r.kind,
   createdAt:r.created_at, updatedAt:r.updated_at, version:r.version,
+  ...readDetails(r), customerType:readDetails(r).customerType ?? (r.kind==='Individual'?'Private':'Business'),
   ...(admin ? {ownerId:r.owner_id} : {})
 });
 
@@ -40,7 +43,7 @@ export function createCustomerApi({auth, path, clock=Date.now}: {
         owner_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL,
         email TEXT NOT NULL, phone TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('Individual','Business')),
         name_search TEXT NOT NULL, email_search TEXT NOT NULL, phone_search TEXT NOT NULL,
-        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL, details_json TEXT NOT NULL DEFAULT '{}'
       );
       CREATE INDEX IF NOT EXISTS ops_customers_owner ON ops_customers(tenant_id,owner_id);
       CREATE TABLE IF NOT EXISTS ops_customer_audit(
@@ -49,6 +52,10 @@ export function createCustomerApi({auth, path, clock=Date.now}: {
         action TEXT NOT NULL, at TEXT NOT NULL
       );
     `);
+    // Additive migration preserves existing accounts, customer IDs and codes.
+    const columns = db.prepare('PRAGMA table_info(ops_customers)').all() as {name:string}[];
+    if (!columns.some(c=>c.name==='details_json'))
+      db.exec("ALTER TABLE ops_customers ADD COLUMN details_json TEXT NOT NULL DEFAULT '{}'");
   } catch (error) { db.close(); throw error; }
   const write = <T>(fn: () => T): T => {
     db.exec('BEGIN IMMEDIATE');
@@ -76,13 +83,18 @@ export function createCustomerApi({auth, path, clock=Date.now}: {
         const code = 'DDD-C-' + randomBytes(8).toString('hex').toUpperCase();
         const row: Row={id:customer.id,code,tenant_id:customer.tenantId,owner_id:customer.ownerId,
           name:customer.name,email:customer.email,phone:customer.phone,kind:customer.kind,
-          created_at:customer.createdAt,updated_at:customer.updatedAt,version:customer.version};
+          created_at:customer.createdAt,updated_at:customer.updatedAt,version:customer.version,
+          details_json:JSON.stringify(customerDetailsSchema.parse({
+            customerType:customer.customerType,contactPerson:customer.contactPerson,province:customer.province,
+            deliveryAddress:customer.deliveryAddress,billingAddress:customer.billingAddress,status:customer.status,
+            followUpDate:customer.followUpDate,notes:customer.notes
+          }))};
         write(() => {
           db.prepare(`INSERT INTO ops_customers
-            (id,code,tenant_id,owner_id,name,email,phone,kind,name_search,email_search,phone_search,created_at,updated_at,version)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(row.id,row.code,row.tenant_id,row.owner_id,
+            (id,code,tenant_id,owner_id,name,email,phone,kind,name_search,email_search,phone_search,created_at,updated_at,version,details_json)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(row.id,row.code,row.tenant_id,row.owner_id,
               row.name,row.email,row.phone,row.kind,normal(row.name),normal(row.email),normal(row.phone),
-              row.created_at,row.updated_at,row.version);
+              row.created_at,row.updated_at,row.version,row.details_json);
           db.prepare('INSERT INTO ops_customer_audit(tenant_id,actor_id,target_id,action,at) VALUES(?,?,?,?,?)')
             .run(actor.tid,actor.oid,row.id,'customer-created',row.created_at);
         });
@@ -116,3 +128,4 @@ export function createCustomerApi({auth, path, clock=Date.now}: {
   }
   return Object.freeze({handle,close:()=>db.close()});
 }
+
