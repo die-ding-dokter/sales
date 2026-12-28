@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const show = (id, visible=true) => { $(id).hidden = !visible; };
 let actor=null, invitation='', generation=0, profileEpoch=0, busy=false, gisPromise;
-let pendingInviteUserId=null;
+let pendingInviteUserId=null, customerEnabled=false, customerBusy=false;
 const initialHash=location.hash;
 if(initialHash) {
   const match=/^#invite=([A-Za-z0-9_-]{43})$/.exec(initialHash);
@@ -35,7 +35,7 @@ function clearInvite(){
   pendingInviteUserId=null;$('invite-link').value='';message('invite-description');show('invite-panel',false);
 }
 function clearPrivate(){
-  profileEpoch++;actor=null;clearInvite();$('users').replaceChildren();$('audit').replaceChildren();
+  profileEpoch++;actor=null;customerEnabled=false;resetCustomers();clearInvite();$('users').replaceChildren();$('audit').replaceChildren();
   $('register').reset();message('whoami');message('territories');message('workspace-heading');message('role');message('workspace-message');
   show('workspace',false);show('admin',false);show('associate',false);show('logout',false);
 }
@@ -48,7 +48,7 @@ function signedOut(reason=''){
   clearPrivate();show('loading',false);show('login');resetSignIn();
   if(reason)message('login-message',reason);
 }
-function showActor(value){
+function showActor(value,features){
   generation++;profileEpoch++;actor=value;busy=false;$('google-button').replaceChildren();
   $('invitation').value='';show('login',false);show('loading',false);show('logout');show('workspace');
   const admin=value.role==='head-office';
@@ -56,6 +56,10 @@ function showActor(value){
   message('whoami',value.name+' · '+value.email);message('role',admin?'Administrator':'Associate');
   message('territories',value.territories.join(', ')||'None assigned');
   show('admin',admin);show('associate',!admin);
+  customerEnabled=features?.customers===true;
+  resetCustomers();show('customers',customerEnabled);
+  message('customer-scope',admin?'Head Office: search across all authorised customer records.':'Search your own assigned customer records.');
+  message('associate-status',customerEnabled?'Start with the customer register below.':'Authentication is active. Sales and service-ticket data are not connected in this development build.');
   message('workspace-message',invitation?'An invitation was opened while signed in. Sign out before activating another account.':'');
   if(admin)refreshUsers();
 }
@@ -187,13 +191,97 @@ $('refresh-audit').addEventListener('click',async()=>{
     }
   }catch(e){adminError(e,epoch);}
 });
+// Customer UI keeps data in memory and trusts only the existing authenticated API.
+// Epoch checks discard responses received after sign-out or account changes.
+function customerLock(locked){
+  customerBusy=locked;
+  for(const el of $('customers').querySelectorAll('button,input,select'))el.disabled=locked;
+}
+function clearCustomerSelection(){
+  for(const id of ['selected-name','selected-code','selected-contact'])message(id);
+  show('customer-selected',false);
+}
+function resetCustomers(){
+  $('customer-search').reset();$('customer-create').reset();$('customer-results').replaceChildren();
+  for(const id of ['customer-search-message','customer-create-message','customer-scope'])message(id);
+  clearCustomerSelection();show('customer-create-panel',false);show('customer-new',false);show('customers',false);
+  customerLock(false);
+}
+function selectCustomer(customer){
+  $('customer-create').reset();show('customer-create-panel',false);message('customer-create-message');
+  message('selected-name',customer.name);message('selected-code',customer.code);
+  message('selected-contact',[customer.kind,customer.email,customer.phone].filter(Boolean).join('\n'));
+  show('customer-selected');
+}
+function renderCustomerResults(customers){
+  const box=$('customer-results');box.replaceChildren();
+  for(const customer of customers){
+    const button=document.createElement('button');button.type='button';button.className='secondary customer-result';
+    const name=document.createElement('strong');name.textContent=customer.name;
+    const code=document.createElement('small');code.textContent=customer.code;
+    const contact=document.createElement('small');contact.textContent=[customer.email,customer.phone].filter(Boolean).join(' · ');
+    button.append(name,code,contact);button.addEventListener('click',()=>{if(actor&&customerEnabled&&!customerBusy)selectCustomer(customer);});
+    box.append(button);
+  }
+}
+function customerError(error,epoch,target){
+  if(epoch!==profileEpoch)return;
+  if(error.status===401||error.status===403){adminError(error,epoch);return;}
+  message(target,error.code==='INVALID_CUSTOMER_REQUEST'?'Check the customer information and try again.':
+    target==='customer-create-message'?'Registration could not be confirmed. Search for the customer before attempting another registration.':'Search unavailable. Please try again.');
+}
+$('customer-search').addEventListener('submit',async event=>{
+  event.preventDefault();if(!actor||!customerEnabled||customerBusy)return;
+  const query=$('customer-query').value.trim();
+  if(query.length<2){message('customer-search-message','Enter at least two characters.');return;}
+  const epoch=profileEpoch;
+  customerLock(true);clearCustomerSelection();show('customer-new',false);show('customer-create-panel',false);
+  $('customer-create').reset();$('customer-results').replaceChildren();message('customer-create-message');message('customer-search-message','Searching…');
+  try{
+    const {customers,more}=await api('/api/operations/customers/search',{query});
+    if(epoch!==profileEpoch)return;
+    renderCustomerResults(customers);
+    message('customer-search-message',more?'Showing the first 50 matches. Refine your search.':customers.length?customers.length+' matching customer(s). Select the correct record.':'No matching customer in your accessible records.');
+    show('customer-new',!more);
+  }catch(error){customerError(error,epoch,'customer-search-message');}
+  finally{if(epoch===profileEpoch)customerLock(false);}
+});
+$('customer-new').addEventListener('click',()=>{
+  if(!actor||!customerEnabled||customerBusy)return;
+  clearCustomerSelection();$('customer-create').reset();message('customer-create-message');show('customer-create-panel');$('customer-name').focus();
+});
+$('customer-cancel').addEventListener('click',()=>{
+  $('customer-create').reset();message('customer-create-message');show('customer-create-panel',false);
+});
+$('customer-clear').addEventListener('click',clearCustomerSelection);
+$('customer-create').addEventListener('submit',async event=>{
+  event.preventDefault();if(!actor||!customerEnabled||customerBusy)return;
+  const payload={name:$('customer-name').value.trim(),kind:$('customer-kind').value,email:$('customer-email').value.trim(),phone:$('customer-phone').value.trim()};
+  if(!payload.name||(!payload.email&&!payload.phone)){message('customer-create-message','Enter a name and at least one contact method.');return;}
+  const epoch=profileEpoch;customerLock(true);message('customer-create-message','Registering customer…');
+  try{
+    const {customer}=await api('/api/operations/customers',payload);
+    if(epoch!==profileEpoch)return;
+    $('customer-query').value=customer.code;renderCustomerResults([customer]);show('customer-new',false);
+    selectCustomer(customer);message('customer-search-message','Customer registered successfully.');
+  }catch(error){
+    customerError(error,epoch,'customer-create-message');
+    // A failed network response can follow a successful commit. Require a new
+    // search before another attempt rather than encouraging duplicate records.
+    if(epoch===profileEpoch&&error.status!==400){
+      $('customer-create').reset();show('customer-create-panel',false);show('customer-new',false);
+      $('customer-query').value=payload.email||payload.phone||payload.name;
+      message('customer-search-message','Registration not confirmed. Search again before creating another customer.');
+    }
+  }finally{if(epoch===profileEpoch)customerLock(false);}
+});
 async function checkSession(){
   const epoch=profileEpoch;
   try{
-    const {actor:current}=await api('/api/auth/session');
+    const {actor:current,features}=await api('/api/auth/session');
     if(epoch!==profileEpoch)return;
-    if(!actor)showActor(current);
-    else if(current.id!==actor.id||current.role!==actor.role){clearPrivate();showActor(current);}
+    if(!actor)showActor(current,features);
+    else if(current.id!==actor.id||current.role!==actor.role||customerEnabled!==(features?.customers===true)){clearPrivate();showActor(current,features);}
   }catch(e) {
     if(epoch!==profileEpoch)return;
     if(e.status===401)signedOut(actor?describe(e):'');

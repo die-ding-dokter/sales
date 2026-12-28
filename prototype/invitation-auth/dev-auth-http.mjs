@@ -75,7 +75,7 @@ export function createDevAuthServer({service,clientId,origin='http://localhost:5
       const cookies=readCookies(req,[COOKIE,BINDING]),session=cookies.get(COOKIE);
       if(req.method==='GET'&&frontend.has(path)){serveFrontend(res,path);return;}
       if(req.method==='GET'&&path==='/api/auth/config'){respond(res,200,{clientId,development:true});return;}
-      if(req.method==='GET'&&path==='/api/auth/session'){respond(res,200,{actor:service.session(session)});return;}
+      if(req.method==='GET'&&path==='/api/auth/session'){respond(res,200,{actor:service.session(session),...(operations?{features:{customers:true}}:{})});return;}
       if(req.method==='GET'&&path==='/api/admin/users'){respond(res,200,{users:service.users(session)});return;}
       if(req.method==='GET'&&path==='/api/admin/audit'){respond(res,200,{audit:service.audit(session)});return;}
       if(req.method!=='POST'){respond(res,404,{error:'NOT_FOUND'});return;}

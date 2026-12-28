@@ -26,8 +26,44 @@
     <div class="intro"><div><h1 id="workspace-heading"></h1><p id="whoami"></p></div><span class="pill" id="role"></span></div>
     <p id="workspace-message" class="message" aria-live="polite"></p>
     <section id="associate" class="panel" hidden>
-      <h2>Associate workspace</h2><p>Authentication is active. Sales and service-ticket data are not connected in this development build.</p>
+      <h2>Associate workspace</h2><p id="associate-status">Authentication is active. Sales and service-ticket data are not connected in this development build.</p>
       <strong>Allocated territories</strong><p id="territories"></p>
+    </section>
+    <section id="customers" class="panel customer-panel" hidden aria-labelledby="customer-heading">
+      <div class="section-head"><div><h2 id="customer-heading">Customer register</h2><p id="customer-scope" class="muted"></p></div></div>
+      <div class="customer-layout">
+        <div>
+          <h3>Find an existing customer</h3>
+          <form id="customer-search" autocomplete="off">
+            <label for="customer-query">Customer code, name, email or phone</label>
+            <div class="search-line"><input id="customer-query" required minlength="2" maxlength="160"><button type="submit">Search</button></div>
+          </form>
+          <p id="customer-search-message" class="message" role="status"></p>
+          <div id="customer-results" class="customer-results"></div>
+          <button id="customer-new" type="button" class="secondary" hidden>Register a new customer</button>
+        </div>
+        <div id="customer-create-panel" class="customer-create" hidden>
+          <h3>New customer</h3>
+          <p class="muted">Register only if the customer does not already exist in your results. Contact Head Office for a possible record held by another associate.</p>
+          <form id="customer-create" autocomplete="off">
+            <label for="customer-name">Customer / business name</label><input id="customer-name" maxlength="160" required>
+            <label for="customer-kind">Customer type</label><select id="customer-kind"><option>Individual</option><option>Business</option></select>
+            <label for="customer-email">Email address</label><input id="customer-email" type="email" maxlength="254">
+            <label for="customer-phone">Telephone number</label><input id="customer-phone" type="tel" maxlength="40">
+            <small>Provide at least an email address or telephone number.</small>
+            <div class="customer-actions"><button type="submit">Register customer</button><button id="customer-cancel" type="button" class="secondary">Cancel</button></div>
+          </form>
+          <p id="customer-create-message" class="message" role="status"></p>
+        </div>
+        <aside id="customer-selected" class="customer-selected" hidden>
+          <h3>Selected customer</h3>
+          <strong id="selected-name"></strong>
+          <p id="selected-code" class="customer-code"></p>
+          <p id="selected-contact"></p>
+          <small>Use this customer code for future correspondence. Quotation and ticket linkage will be added in the next development stage.</small>
+          <div class="customer-actions"><button id="customer-clear" type="button" class="secondary">Clear selection</button></div>
+        </aside>
+      </div>
     </section>
     <section id="admin" hidden>
       <div class="grid">
