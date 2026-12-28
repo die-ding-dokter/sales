@@ -1,10 +1,9 @@
-// Loopback-only development HTTP adapter; NOT for production or public hosting.
+// Loopback-bound development HTTP adapter; optional private Codespaces HTTPS. NOT for production or public hosting.
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { AuthError } from './persistent-auth.mjs';
 
-const COOKIE='ddd_dev_session', BINDING='ddd_dev_binding';
 const frontend = new Map([
   ['/', ['text/html', 'auth-ui.html']],
   ['/auth-ui.js', ['text/javascript', 'auth-ui.js']],
@@ -23,12 +22,12 @@ const validToken=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{43}$/.test(s);
 const allowedAddresses=new Set(['127.0.0.1','::1','::ffff:127.0.0.1']);
 const errorCodes=new Map([['UNAUTHENTICATED',401],['INVALID_IDENTITY',401],['INVALID_CHALLENGE',400],['INVALID_INVITATION',403],['FORBIDDEN',403],['NOT_FOUND',404],['LAST_ADMIN',409],['DUPLICATE_EMAIL',409],['NOT_INVITABLE',409],['INVALID_USER',400],['INVALID_STATUS',400]]);
 const cookie=(key,value,age)=>key+'='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age;
-function readCookies(req){
-  const map=new Map();
+function readCookies(req,names){
+  const map=new Map(),seen=new Set();
   for(const part of (req.headers.cookie??'').split(';')){
     const at=part.indexOf('=');if(at<0)continue;
     const key=part.slice(0,at).trim(),value=part.slice(at+1).trim();
-    if([COOKIE,BINDING].includes(key)){if(map.has(key))throw new AuthError('UNAUTHENTICATED');if(validToken(value))map.set(key,value);}
+    if(names.includes(key)){if(seen.has(key))throw new AuthError('UNAUTHENTICATED');seen.add(key);if(validToken(value))map.set(key,value);}
   }
   return map;
 }
@@ -51,17 +50,29 @@ const publicMessages={
   INVALID_INVITATION:'Invitation invalid, expired, used or not issued to this account.',
   FORBIDDEN:'Action not permitted.'
 };
-export function createDevAuthServer({service,clientId,origin='http://localhost:5173'}={}){
+export function createDevAuthServer({service,clientId,origin='http://localhost:5173',privateCodespace=false,env=process.env}={}){
   if(!service||typeof clientId!=='string'||!clientId.endsWith('.apps.googleusercontent.com'))throw Error('Development configuration required');
   const url=new URL(origin);
-  if(url.protocol!=='http:'||!['localhost','127.0.0.1'].includes(url.hostname)||url.origin!==origin)throw Error('Loopback development origin required');
+  if(url.origin!==origin)throw Error('Exact development origin required');
+  if(privateCodespace===true){
+    if(env.CODESPACES!=='true'||!/^[-a-z0-9]+$/.test(env.CODESPACE_NAME??'')||env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN!=='app.github.dev'||origin!==`https://${env.CODESPACE_NAME}-5173.app.github.dev`)throw Error('Exact private Codespaces HTTPS origin required');
+  }else if(privateCodespace!==false||url.protocol!=='http:'||!['localhost','127.0.0.1'].includes(url.hostname))throw Error('Loopback development origin required');
+  const COOKIE=privateCodespace?'__Host-ddd_dev_session':'ddd_dev_session',BINDING=privateCodespace?'__Host-ddd_dev_binding':'ddd_dev_binding';
+  const makeCookie=(key,value,age)=>cookie(key,value,age)+(privateCodespace?'; Secure':'');
   return createServer(async(req,res)=>{
     try{
-      if(!allowedAddresses.has(req.socket.remoteAddress)||req.headers.host!==url.host){respond(res,403,{error:'FORBIDDEN'});return;}
-      if(req.method==='POST'&&(req.headers.origin!==origin||req.headers['sec-fetch-site']==='cross-site')){respond(res,403,{error:'FORBIDDEN'});return;}
+      const host=req.headers.host, forwardedHost=req.headers['x-forwarded-host'], forwardedProto=req.headers['x-forwarded-proto'];
+      // No wildcard or arbitrary external hosts. Trust proxy metadata only on a local connection.
+      const matchingHost=host===url.host||privateCodespace&&['localhost:5173','127.0.0.1:5173'].includes(host)&&forwardedHost===url.host&&forwardedProto==='https';
+      const matchingForwarded=!privateCodespace||((forwardedHost===undefined||forwardedHost===url.host)&&(forwardedProto===undefined||forwardedProto==='https'));
+      if(!allowedAddresses.has(req.socket.remoteAddress)||!matchingHost||!matchingForwarded){respond(res,403,{error:'FORBIDDEN'});return;}
+      const fetchSite=req.headers['sec-fetch-site'];
+      if(req.method==='POST'&&(req.headers.origin!==origin||(fetchSite!==undefined&&fetchSite!=='same-origin'))){respond(res,403,{error:'FORBIDDEN'});return;}
       const requestUrl=new URL(req.url,origin);
       if(requestUrl.origin!==origin||requestUrl.search||requestUrl.hash){respond(res,400,{error:'INVALID_REQUEST'});return;}
-      const path=requestUrl.pathname, cookies=readCookies(req),session=cookies.get(COOKIE);
+      const path=requestUrl.pathname;
+      if(path.startsWith('/api/')&&((req.headers.origin!==undefined&&req.headers.origin!==origin)||fetchSite==='cross-site'||fetchSite==='same-site')){respond(res,403,{error:'FORBIDDEN'});return;}
+      const cookies=readCookies(req,[COOKIE,BINDING]),session=cookies.get(COOKIE);
       if(req.method==='GET'&&frontend.has(path)){serveFrontend(res,path);return;}
       if(req.method==='GET'&&path==='/api/auth/config'){respond(res,200,{clientId,development:true});return;}
       if(req.method==='GET'&&path==='/api/auth/session'){respond(res,200,{actor:service.session(session)});return;}
@@ -71,14 +82,14 @@ export function createDevAuthServer({service,clientId,origin='http://localhost:5
       const b=await body(req);
       if(path==='/api/auth/challenge'){
         const binding=cookies.get(BINDING)??opaque(),challenge=service.prepareLogin(binding);
-        respond(res,200,challenge,{'Set-Cookie':cookie(BINDING,binding,600)});return;
+        respond(res,200,challenge,{'Set-Cookie':makeCookie(BINDING,binding,600)});return;
       }
       if(path==='/api/auth/login'){
         const result=await service.login({credential:b.credential,nonce:b.nonce,binding:cookies.get(BINDING),invitation:b.invitation,previousSession:session});
-        respond(res,200,{actor:result.actor,expiresAt:result.expiresAt},{'Set-Cookie':[cookie(COOKIE,result.token,7200),cookie(BINDING,'',0)]});return;
+        respond(res,200,{actor:result.actor,expiresAt:result.expiresAt},{'Set-Cookie':[makeCookie(COOKIE,result.token,7200),makeCookie(BINDING,'',0)]});return;
       }
       if(path==='/api/auth/logout'){
-        service.logout(session);respond(res,200,{ok:true},{'Set-Cookie':[cookie(COOKIE,'',0),cookie(BINDING,'',0)]});return;
+        service.logout(session);respond(res,200,{ok:true},{'Set-Cookie':[makeCookie(COOKIE,'',0),makeCookie(BINDING,'',0)]});return;
       }
       if(path==='/api/admin/register'){respond(res,201,{user:service.register(session,{name:b.name,email:b.email,role:b.role,territories:b.territories})});return;}
       if(path==='/api/admin/invite'){respond(res,200,{invitation:service.invite(session,b.userId)});return;}
