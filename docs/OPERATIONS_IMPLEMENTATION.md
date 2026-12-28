@@ -8,13 +8,23 @@ Google is the primary sign-in provider. Microsoft is retained for later activati
 - Provider-independent identity resolver: 66c7a9ed7a6cd3387bafcfa25858ecd04d3d1baa.
 - Identity tests: a497b03d921ca58ad937e92d945425239c9b9520; development validation run 52300084787 succeeded.
 
+- Session-to-Actor adapter: 049b5cc59f6f518af0c9fdedff036328b5a30ece; tests a81207fbf10daf582a65ccf594b53879361242c5; development validation run 52300597364 succeeded.
+
 ## Next integration gate
 Reuse the existing development-only SQLite invitation/session service rather than duplicate its registry. It already generates permanent UUIDs, binds Google subjects, hashes tokens, and checks account status on each session. Introduce a server-side adapter from authenticated session to internal Actor; map associate to SalesRep and head-office to Admin initially, with finer role assignment requiring separate implementation. Never accept roles or IDs from browser input. Keep Microsoft linking disabled until explicitly implemented and tested. Existing Microsoft-owned records require a reviewed migration mapping before switching production authentication.
 
 ## Outstanding
-- Session-to-Actor adapter and tests; persistent registry integration with business API.
+- Google browser pilot and customer entry/lookup UI; connect customer IDs to opportunities, quotes and tickets.
 - Independent hosting/storage selection, cost and backup verification; SQLite prototype is not production hosting.
 - Private HTTPS Google browser pilot; local configuration and uncommitted Codespaces changes remain unresolved.
-- Customer persistence, lookup UI and opportunity linkage.
+- Review customer deduplication and cross-associate handoff without exposing private customer records; confirm final customer code format.
 - End-to-end authorization, audit, recovery and deployment acceptance.
 - Preserve main, live portal and Google Sheets fallback; no real customer data in development.
+
+## 2026-12-28 — Customer register integration
+- Development-only customer API and launcher in `prototype/operations/`; optional route hook in the existing invitation HTTP adapter. Same persistent approved-user registry and permanent internal IDs. No changes to live Microsoft/Azure routes, Google Sheets or production configuration.
+- Registration, owner-scoped name/contact/code search, head-office oversight, durable customer and audit records. The provisional customer code is DDD-C- plus 16 uppercase hexadecimal characters with a database uniqueness constraint. Associate cannot supply an owner, role, tenant or code; head office alone can view the customer audit. Search results are limited to 50 with an explicit more flag; audit is cursor-paged.
+- `tests/customer-pilot.test.ts` exercises HTTP with actual persisted invitation/session service and fictional identity verifier: anonymous/forged/cross-origin denial, ownership, audit, restart, suspension and logout. Local execution with Node 24, Zod 4.1.0 and tsx 4.20.0 passed 12/12 tests (customer, session actor, customer HTTP pilot and existing HTTP regression tests). Full repository CI with its lockfile remains required before claiming the full development gate verified.
+- The isolated launcher is loopback only and explicitly opt-in (`DDD_DEV_AUTH_ENABLED=yes`, `DDD_DEV_CUSTOMER_PILOT=yes`, client ID and private absolute DB path; run via `node --import tsx prototype/operations/run-customer-pilot.ts`). It is a development API, not a production deployment nor a completed associate UI. Bootstrap stays the existing private operator workflow.
+- Local Codespaces edits to the auth transport and startup remain unsynchronised. Reconcile and preserve those edits before pulling or running the private HTTPS browser pilot. Do not reset the existing checkout or replace its database. No real data, secrets or production workbook access.
+- Remaining launch gates: live Google-account pilot, guided customer UI and opportunity linkage, catalogue/quote/order and repair workflows, independent hosting/storage and backups, complete access and data migration tests. Single-process SQLite pilot; production concurrency/revocation and retention policies remain to be verified.

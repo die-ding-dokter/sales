@@ -50,7 +50,7 @@ const publicMessages={
   INVALID_INVITATION:'Invitation invalid, expired, used or not issued to this account.',
   FORBIDDEN:'Action not permitted.'
 };
-export function createDevAuthServer({service,clientId,origin='http://localhost:5173',privateCodespace=false,env=process.env}={}){
+export function createDevAuthServer({service,clientId,origin='http://localhost:5173',privateCodespace=false,env=process.env,operations}={}){
   if(!service||typeof clientId!=='string'||!clientId.endsWith('.apps.googleusercontent.com'))throw Error('Development configuration required');
   const url=new URL(origin);
   if(url.origin!==origin)throw Error('Exact development origin required');
@@ -80,6 +80,13 @@ export function createDevAuthServer({service,clientId,origin='http://localhost:5
       if(req.method==='GET'&&path==='/api/admin/audit'){respond(res,200,{audit:service.audit(session)});return;}
       if(req.method!=='POST'){respond(res,404,{error:'NOT_FOUND'});return;}
       const b=await body(req);
+      // Opt-in customer pilot: only after existing host, origin, fetch-site,
+      // cookie and bounded JSON checks. The business handler revalidates session.
+      if(path.startsWith('/api/operations/')){
+        if(!operations){respond(res,404,{error:'NOT_FOUND'});return;}
+        const result=await operations.handle({method:req.method,pathname:path,session,payload:b});
+        respond(res,result.status,result.body);return;
+      }
       if(path==='/api/auth/challenge'){
         const binding=cookies.get(BINDING)??opaque(),challenge=service.prepareLogin(binding);
         respond(res,200,challenge,{'Set-Cookie':makeCookie(BINDING,binding,600)});return;
