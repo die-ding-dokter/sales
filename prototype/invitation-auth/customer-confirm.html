@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Die Ding Dokter | Confirm customer details</title>
+<link rel="stylesheet" href="/auth-ui.css">
+<script type="module" src="/customer-confirm.js"></script>
+</head>
+<body>
+<header><div class="container header"><div class="name">Die Ding Dokter</div></div></header>
+<main class="container">
+  <section class="panel login" aria-labelledby="confirmation-heading">
+    <h1 id="confirmation-heading">Confirm your customer details</h1>
+    <p id="confirmation-message" role="status" aria-live="polite">Checking your private confirmation link…</p>
+    <div id="confirmation-review" hidden>
+      <p id="confirmation-code" class="customer-code"></p>
+      <p>Review the requested changes. Your current details stay unchanged unless you approve.</p>
+      <div class="table-wrap"><table><thead><tr><th>Field</th><th>Current</th><th>Proposed</th></tr></thead><tbody id="confirmation-changes"></tbody></table></div>
+      <div class="customer-actions"><button id="approve" type="button">Approve changes</button><button id="reject" class="danger" type="button">Reject changes</button></div>
+    </div>
+    <small>If you did not request these changes, reject them or contact Head Office directly. This development page is for test data only.</small>
+  </section>
+</main>
+</body>
+</html>

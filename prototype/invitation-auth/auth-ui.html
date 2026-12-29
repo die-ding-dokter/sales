@@ -31,6 +31,11 @@
     </section>
     <section id="customers" class="panel customer-panel" hidden aria-labelledby="customer-heading">
       <div class="section-head"><div><h2 id="customer-heading">Customer register</h2><p id="customer-scope" class="muted"></p></div></div>
+      <div id="customer-pending-panel" hidden>
+        <div class="section-head"><h3>Pending customer confirmations</h3><button id="customer-pending-refresh" type="button" class="secondary">Refresh pending requests</button></div>
+        <p id="customer-pending-message" class="message" role="status"></p>
+        <div id="customer-pending-results" class="customer-results"></div>
+      </div>
       <div class="customer-layout">
         <div>
           <h3>Find an existing customer</h3>
@@ -43,8 +48,9 @@
           <button id="customer-new" type="button" class="secondary" hidden>Register a new customer</button>
         </div>
         <div id="customer-create-panel" class="customer-create" hidden>
-          <h3>New customer</h3>
-          <p class="muted">Register only if the customer does not already exist in your results. Contact Head Office for a possible record held by another associate.</p>
+          <h3 id="customer-form-heading">New customer</h3>
+          <p id="customer-form-code" class="customer-code" hidden></p>
+          <p id="customer-form-help" class="muted">Register only if the customer does not already exist in your results.</p>
           <form id="customer-create" autocomplete="off">
             <label for="customer-name">Customer / business name</label><input id="customer-name" maxlength="160" required>
             <label for="customer-kind">Customer type</label><select id="customer-kind"><option value="Private">Private</option><option>Business</option><option>SLA Retainer</option><option>Other</option></select>
@@ -55,10 +61,10 @@
             <label for="customer-province">Province</label><select id="customer-province"><option value="">Select province</option><option>Eastern Cape</option><option>Free State</option><option>Gauteng</option><option>KwaZulu-Natal</option><option>Limpopo</option><option>Mpumalanga</option><option>Northern Cape</option><option>North West</option><option>Western Cape</option></select>
             <label for="customer-delivery">Delivery / site address</label><input id="customer-delivery" maxlength="500">
             <label for="customer-billing">Billing address</label><input id="customer-billing" maxlength="500">
-            <label for="customer-status">Status</label><select id="customer-status"><option>Lead</option><option>Active</option><option>Inactive</option></select>
+            <div id="customer-internal-fields"><label for="customer-status">Status</label><select id="customer-status"><option>Lead</option><option>Active</option><option>Inactive</option></select>
             <label for="customer-follow-up">Follow-up date</label><input type="date" id="customer-follow-up">
-            <label for="customer-notes">Notes</label><input id="customer-notes" maxlength="2000">
-            <div class="customer-actions"><button type="submit">Register customer</button><button id="customer-cancel" type="button" class="secondary">Cancel</button></div>
+            <label for="customer-notes">Notes</label><input id="customer-notes" maxlength="2000"></div>
+            <div class="customer-actions"><button type="submit" id="customer-submit">Register customer</button><button id="customer-cancel" type="button" class="secondary">Cancel</button></div>
           </form>
           <p id="customer-create-message" class="message" role="status"></p>
         </div>
@@ -68,7 +74,8 @@
           <p id="selected-code" class="customer-code"></p>
           <p id="selected-contact"></p>
           <small>Use this customer code for future correspondence. Quotation and ticket linkage will be added in the next development stage.</small>
-          <div class="customer-actions"><button id="customer-clear" type="button" class="secondary">Clear selection</button></div>
+          <p id="selected-confirmation" class="confirmation-state" hidden></p>
+          <div class="customer-actions"><button id="customer-edit" type="button">Amend details</button><button id="customer-resend" type="button" class="secondary" hidden>Retry / replace confirmation email</button><button id="customer-cancel-amendment" type="button" class="danger" hidden>Cancel pending request</button><button id="customer-clear" type="button" class="secondary">Clear selection</button></div>
         </aside>
       </div>
     </section>

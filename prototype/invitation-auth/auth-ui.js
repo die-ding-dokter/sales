@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const show = (id, visible=true) => { $(id).hidden = !visible; };
 let actor=null, invitation='', generation=0, profileEpoch=0, busy=false, gisPromise;
-let pendingInviteUserId=null, customerEnabled=false, customerBusy=false;
+let pendingInviteUserId=null, customerEnabled=false, customerBusy=false, selectedCustomer=null, editingCustomer=false;
 const initialHash=location.hash;
 if(initialHash) {
   const match=/^#invite=([A-Za-z0-9_-]{43})$/.exec(initialHash);
@@ -57,8 +57,8 @@ function showActor(value,features){
   message('territories',value.territories.join(', ')||'None assigned');
   show('admin',admin);show('associate',!admin);
   customerEnabled=features?.customers===true;
-  resetCustomers();show('customers',customerEnabled);
-  message('customer-scope',admin?'Head Office: search across all authorised customer records.':'Search your own assigned customer records.');
+  resetCustomers();show('customers',customerEnabled);show('customer-pending-panel',customerEnabled&&admin);
+  message('customer-scope',admin?'Head Office: search across all authorised customer records.':'Search all authorised customer records. Original sales attribution is protected.');
   message('associate-status',customerEnabled?'Start with the customer register below.':'Authentication is active. Sales and service-ticket data are not connected in this development build.');
   message('workspace-message',invitation?'An invitation was opened while signed in. Sign out before activating another account.':'');
   if(admin)refreshUsers();
@@ -198,20 +198,49 @@ function customerLock(locked){
   for(const el of $('customers').querySelectorAll('button,input,select'))el.disabled=locked;
 }
 function clearCustomerSelection(){
-  for(const id of ['selected-name','selected-code','selected-contact'])message(id);
-  show('customer-selected',false);
+  selectedCustomer=null;editingCustomer=false;
+  for(const id of ['selected-name','selected-code','selected-contact','selected-confirmation','customer-form-code'])message(id);
+  show('selected-confirmation',false);show('customer-selected',false);show('customer-resend',false);show('customer-cancel-amendment',false);
 }
+function resetCustomerForm(){
+  editingCustomer=false;$('customer-create').reset();
+  message('customer-form-heading','New customer');message('customer-form-help','Register only if the customer does not already exist in your results.');
+  message('customer-submit','Register customer');message('customer-form-code');show('customer-form-code',false);show('customer-internal-fields');
+}
+const confirmationStatusText={
+  'queued':'Pending confirmation — email delivery is not yet configured or queued.',
+  'sending':'Pending confirmation — delivery in progress.',
+  'sent':'Pending confirmation — confirmation email sent to the existing address.',
+  'failed':'Pending confirmation — email delivery failed; Head Office can retry.',
+  'expired':'Pending confirmation — link expired; Head Office can issue a replacement.',
+  'manual-review':'Pending confirmation — no existing email; Head Office must review.',
+  'legacy-review':'Earlier pilot change requires Head Office review before another amendment.'
+};
+function displayConfirmation(customer){
+  const amendment=customer.amendment;
+  const pending=amendment?.confirmationStatus==='pending';
+  const delivery=amendment?.deliveryStatus;
+  message('selected-confirmation',pending?(confirmationStatusText[delivery]??'Pending confirmation'):
+    amendment?'Last amendment: '+amendment.confirmationStatus+'.':'');
+  show('selected-confirmation',!!amendment);
+  show('customer-edit',!pending);
+  const admin=actor?.role==='head-office';
+  show('customer-resend',admin&&pending&&['queued','sending','sent','failed','expired'].includes(delivery));
+  show('customer-cancel-amendment',admin&&pending&&delivery!=='legacy-review');
+}
+
 function resetCustomers(){
-  $('customer-search').reset();$('customer-create').reset();$('customer-results').replaceChildren();
+  $('customer-search').reset();resetCustomerForm();$('customer-results').replaceChildren();$('customer-pending-results').replaceChildren();message('customer-pending-message');show('customer-pending-panel',false);
   for(const id of ['customer-search-message','customer-create-message','customer-scope'])message(id);
   clearCustomerSelection();show('customer-create-panel',false);show('customer-new',false);show('customers',false);
   customerLock(false);
 }
 function selectCustomer(customer){
-  $('customer-create').reset();show('customer-create-panel',false);message('customer-create-message');
+  resetCustomerForm();show('customer-create-panel',false);message('customer-create-message');
+  selectedCustomer=customer;
   message('selected-name',customer.name);message('selected-code',customer.code);
   message('selected-contact',[customer.customerType??customer.kind,customer.contactPerson,customer.email,customer.phone,customer.province,customer.deliveryAddress,customer.billingAddress,customer.status,customer.followUpDate,customer.notes].filter(Boolean).join('\n'));
-  show('customer-selected');
+  displayConfirmation(customer);show('customer-selected');
 }
 function renderCustomerResults(customers){
   const box=$('customer-results');box.replaceChildren();
@@ -228,7 +257,11 @@ function customerError(error,epoch,target){
   if(epoch!==profileEpoch)return;
   if(error.status===401||error.status===403){adminError(error,epoch);return;}
   message(target,error.code==='INVALID_CUSTOMER_REQUEST'?'Check the customer information and try again.':
-    target==='customer-create-message'?'Registration could not be confirmed. Search for the customer before attempting another registration.':'Search unavailable. Please try again.');
+    error.code==='STALE_CUSTOMER_VERSION'?'This record changed. Search again before submitting a change.':
+    error.code==='AMENDMENT_PENDING'?'An amendment is already awaiting confirmation. Search again for its current status.':
+    error.code==='DELIVERY_NOT_CONFIGURED'?'Email delivery is not configured on this development service. The request remains pending.':
+    error.code==='AMENDMENT_NOT_ACTIONABLE'?'The request has changed or requires Head Office review. Search again.':
+    target==='customer-create-message'?'The request could not be confirmed. Search again before retrying.':'Request unavailable. Please try again.');
 }
 $('customer-search').addEventListener('submit',async event=>{
   event.preventDefault();if(!actor||!customerEnabled||customerBusy)return;
@@ -248,14 +281,92 @@ $('customer-search').addEventListener('submit',async event=>{
 });
 $('customer-new').addEventListener('click',()=>{
   if(!actor||!customerEnabled||customerBusy)return;
-  clearCustomerSelection();$('customer-create').reset();message('customer-create-message');show('customer-create-panel');$('customer-name').focus();
+  clearCustomerSelection();resetCustomerForm();message('customer-create-message');show('customer-create-panel');$('customer-name').focus();
 });
 $('customer-cancel').addEventListener('click',()=>{
-  $('customer-create').reset();message('customer-create-message');show('customer-create-panel',false);
+  if(editingCustomer&&selectedCustomer){selectCustomer(selectedCustomer);return;}
+  resetCustomerForm();message('customer-create-message');show('customer-create-panel',false);
 });
 $('customer-clear').addEventListener('click',clearCustomerSelection);
+const editableFields={name:'customer-name',customerType:'customer-kind',contactPerson:'customer-contact',email:'customer-email',phone:'customer-phone',province:'customer-province',deliveryAddress:'customer-delivery',billingAddress:'customer-billing'};
+$('customer-pending-refresh').addEventListener('click',async()=>{
+  if(actor?.role!=='head-office'||!customerEnabled||customerBusy)return;
+  const epoch=profileEpoch;
+  customerLock(true);$('customer-pending-results').replaceChildren();message('customer-pending-message','Loading pending requests…');
+  try{
+    const {customers,more}=await api('/api/operations/customers/amend/pending',{});
+    if(epoch!==profileEpoch)return;
+    for(const c of customers){
+      const b=document.createElement('button');b.type='button';b.className='secondary customer-result';
+      const name=document.createElement('strong');name.textContent=c.name+' · '+c.code;
+      const detail=document.createElement('small');detail.textContent=confirmationStatusText[c.amendment.deliveryStatus]??'Pending confirmation';
+      b.append(name,detail);
+      b.addEventListener('click',()=>{if(!customerBusy&&actor?.role==='head-office'){$('customer-query').value=c.code;$('customer-search').requestSubmit();}});
+      $('customer-pending-results').append(b);
+    }
+    message('customer-pending-message',more?'Showing the first 50; use customer search for others.':customers.length?customers.length+' pending request(s). Select one to review.':'No pending requests.');
+  }catch(error){customerError(error,epoch,'customer-pending-message');}
+  finally{if(epoch===profileEpoch)customerLock(false);}
+});
+$('customer-edit').addEventListener('click',()=>{
+  if(!selectedCustomer||customerBusy||selectedCustomer.amendment?.confirmationStatus==='pending')return;
+  const c=selectedCustomer;
+  resetCustomerForm();editingCustomer=true;
+  for(const [field,id] of Object.entries(editableFields))$(id).value=c[field]??'';
+  message('customer-form-heading','Propose customer amendment');
+  message('customer-form-code',c.code);show('customer-form-code');
+  message('customer-form-help','Current details remain effective until the customer approves. Confirmation is sent to their existing email address; Head Office reviews records without email.');
+  message('customer-submit','Request customer confirmation');show('customer-internal-fields',false);
+  show('customer-selected',false);show('customer-create-panel');$('customer-name').focus();
+});
+async function updateAmendment(action){
+  const c=selectedCustomer;
+  if(!c?.amendment||actor?.role!=='head-office'||customerBusy)return;
+  if(!confirm(action==='retry'?'Issue or replace the private confirmation link? Any old link will become invalid.':'Cancel this pending request and retain current details?'))return;
+  const epoch=profileEpoch;
+  customerLock(true);
+  try{
+    const {customer}=await api('/api/operations/customers/amend/'+action,{id:c.amendment.id});
+    if(epoch!==profileEpoch)return;
+    renderCustomerResults([customer]);selectCustomer(customer);
+    $('customer-pending-results').replaceChildren();message('customer-pending-message','Refresh pending requests for current status.');
+    message('customer-search-message',action==='cancel'?'Pending request cancelled.':'Delivery status refreshed.');
+  }catch(error){customerError(error,epoch,'customer-search-message');}
+  finally{if(epoch===profileEpoch)customerLock(false);}
+}
+$('customer-resend').addEventListener('click',()=>updateAmendment('retry'));
+$('customer-cancel-amendment').addEventListener('click',()=>updateAmendment('cancel'));
+
 $('customer-create').addEventListener('submit',async event=>{
   event.preventDefault();if(!actor||!customerEnabled||customerBusy)return;
+  if(editingCustomer&&selectedCustomer){
+    const c=selectedCustomer,changes={};
+    for(const [field,id] of Object.entries(editableFields)){
+      const value=$(id).value.trim(),original=c[field]??'';
+      if(value!==original){
+        if(field==='province'&&!value){message('customer-create-message','Choose a province to replace the current value.');return;}
+        changes[field]=value;
+      }
+    }
+    if(changes.customerType)changes.kind=changes.customerType==='Private'?'Individual':'Business';
+    if(!Object.keys(changes).length){selectCustomer(c);message('customer-search-message','No customer details changed.');return;}
+    const epoch=profileEpoch;customerLock(true);message('customer-create-message','Recording proposed changes…');
+    try{
+      const result=await api('/api/operations/customers/amend',{id:c.id,version:c.version,changes});
+      if(epoch!==profileEpoch)return;
+      renderCustomerResults([result.customer]);selectCustomer(result.customer);
+      message('customer-search-message',result.confirmationStatus==='pending'?'Amendment recorded. Current details remain unchanged pending customer confirmation.':'No customer details changed.');
+    }catch(error){
+      if(epoch!==profileEpoch)return;
+      customerError(error,epoch,'customer-create-message');
+      if(error.status!==400&&error.status!==401&&error.status!==403){
+        resetCustomerForm();show('customer-create-panel',false);clearCustomerSelection();
+        $('customer-results').replaceChildren();$('customer-query').value=c.code;
+        message('customer-search-message','Amendment not confirmed. Search again to check the current record and confirmation status before retrying.');
+      }
+    }finally{if(epoch===profileEpoch)customerLock(false);}
+    return;
+  }
   const payload={name:$('customer-name').value.trim(),kind:$('customer-kind').value==='Private'?'Individual':'Business',customerType:$('customer-kind').value,contactPerson:$('customer-contact').value.trim(),...($('customer-province').value?{province:$('customer-province').value}:{}),deliveryAddress:$('customer-delivery').value.trim(),billingAddress:$('customer-billing').value.trim(),status:$('customer-status').value,followUpDate:$('customer-follow-up').value,notes:$('customer-notes').value.trim(),email:$('customer-email').value.trim(),phone:$('customer-phone').value.trim()};
   if(!payload.name||(!payload.email&&!payload.phone)){message('customer-create-message','Enter a name and at least one contact method.');return;}
   const epoch=profileEpoch;customerLock(true);message('customer-create-message','Registering customer…');

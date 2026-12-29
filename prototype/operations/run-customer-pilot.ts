@@ -23,6 +23,8 @@ if(!statSync(parent).isDirectory())throw Error('Private directory required.');
 if(existsSync(path)&&!statSync(path).isFile())throw Error('Private database file required.');
 process.umask(0o077);
 const service=createPersistentAuth({path,verifyIdentity:createGoogleIdentityVerifier({clientId})});
+// Deliberately no real email transport in this loopback-only launcher.
+// Requests persist as queued/manual-review; the browser smoke injects a fixture sender.
 const operations=createCustomerApi({auth:service,path});
 const server=createDevAuthServer({service,clientId,origin:'http://localhost:5173',operations});
 server.listen(5173,'127.0.0.1',()=>console.log('Customer development pilot: http://localhost:5173 (synthetic test data only).'));
