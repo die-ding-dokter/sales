@@ -1,3 +1,4 @@
+import { createBankUI } from './bank-ui.js';
 import { createSalesUI } from './sales-ui.js';
 // Development browser client. Authorization always comes from the server.
 const $ = id => document.getElementById(id);
@@ -33,11 +34,12 @@ async function api(path,data){
   return result;
 }
 const salesUI=createSalesUI({api,onSessionError:e=>{if(e.status===401)signedOut('Your session has ended. Sign in again.');}});
+const bankUI=createBankUI({api,onSessionError:()=>signedOut('Your session has ended. Sign in again.')});
 function clearInvite(){
   pendingInviteUserId=null;$('invite-link').value='';message('invite-description');show('invite-panel',false);
 }
 function clearPrivate(){
-  profileEpoch++;actor=null;customerEnabled=false;salesUI.resetAccount(false);resetCustomers();clearInvite();$('users').replaceChildren();$('audit').replaceChildren();
+  profileEpoch++;actor=null;customerEnabled=false;salesUI.resetAccount(false);bankUI.reset(false);resetCustomers();clearInvite();$('users').replaceChildren();$('audit').replaceChildren();
   $('register').reset();message('whoami');message('territories');message('workspace-heading');message('role');message('workspace-message');
   show('workspace',false);show('admin',false);show('associate',false);show('logout',false);
 }
@@ -59,7 +61,7 @@ function showActor(value,features){
   message('territories',value.territories.join(', ')||'None assigned');
   show('admin',admin);show('associate',!admin);
   customerEnabled=features?.customers===true;
-  resetCustomers();salesUI.resetAccount(customerEnabled&&admin);show('customers',customerEnabled);show('customer-pending-panel',customerEnabled&&admin);
+  resetCustomers();salesUI.resetAccount(customerEnabled&&admin);bankUI.reset(customerEnabled&&admin);show('customers',customerEnabled);show('customer-pending-panel',customerEnabled&&admin);
   message('customer-scope',admin?'Head Office: search across all authorised customer records.':'Search all authorised customer records. Original sales attribution is protected.');
   message('associate-status',customerEnabled?'Start with the customer register below.':'Authentication is active. Sales and service-ticket data are not connected in this development build.');
   message('workspace-message',invitation?'An invitation was opened while signed in. Sign out before activating another account.':'');

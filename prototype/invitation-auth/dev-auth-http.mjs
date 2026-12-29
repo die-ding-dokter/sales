@@ -11,6 +11,7 @@ const frontend = new Map([
   ['/sales-ui.js', ['text/javascript', 'sales-ui.js']],
   ['/quote-ui.js', ['text/javascript','quote-ui.js']],
   ['/order-ui.js', ['text/javascript','order-ui.js']],
+  ['/bank-ui.js', ['text/javascript','bank-ui.js']],
   ['/quote-response', ['text/html','quote-response.html']],
   ['/quote-response.js', ['text/javascript','quote-response.js']],
   ['/confirm', ['text/html','customer-confirm.html']],
@@ -91,12 +92,13 @@ export function createDevAuthServer({service,clientId,origin='http://localhost:5
       if(req.method==='GET'&&path==='/api/admin/audit'){respond(res,200,{audit:service.audit(session)});return;}
       if(req.method!=='POST'){respond(res,404,{error:'NOT_FOUND'});return;}
       const publishing=path==='/api/operations/catalogue/publish';
-      if(publishing){
+      const importing=path==='/api/operations/bank/import';
+      if(publishing||importing){
         if(!operations){respond(res,404,{error:'NOT_FOUND'});return;}
         if(!session)throw new AuthError('UNAUTHENTICATED');
         if(service.session(session).role!=='head-office')throw new AuthError('FORBIDDEN');
       }
-      const b=await body(req,publishing?1_600_000:32768);
+      const b=await body(req,publishing?1_600_000:importing?1_200_000:32768);
       // Opt-in customer pilot: only after existing host, origin, fetch-site,
       // cookie and bounded JSON checks. The business handler revalidates session.
       if(path.startsWith('/api/operations/')){

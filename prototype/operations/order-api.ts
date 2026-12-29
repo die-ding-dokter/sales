@@ -2,7 +2,8 @@
 // One immutable order/invoice per accepted quote; one receipt per unique bank credit.
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID} from 'node:crypto';
-import {ZodError} from 'zod';
+import {ZodError,type z} from 'zod';
+import {createBankWorkflow} from './bank-api.js';
 import {csvCell,hasRole,type Actor} from '../../shared/model.js';
 import {businessDate} from '../../shared/proposal.js';
 import {paymentGate,type PaymentEvidence} from '../../shared/operations-rules.js';
@@ -73,10 +74,28 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
     must(new Set(lines.map(l=>l.lineReference)).size===lines.length&&lines.every(l=>Number.isSafeInteger(l.quantity)&&l.quantity>0&&l.lineCents===l.quantity*l.retailCents)&&lines.reduce((n,l)=>n+l.lineCents,0)===k.standardCents&&k.standardCents-k.discountCents===k.productTotalCents,'QUOTE_SNAPSHOT_INVALID');
     return {invoice:{customerCode:s.customerCode,customerName:s.customerName,customerVersion:s.customerVersion,billingAddress:String(JSON.parse(c.details_json).billingAddress??''),quoteReference:q.reference,lines,standardCents:k.standardCents,discountCents:k.discountCents,productTotalCents:k.productTotalCents,deliveryMode:k.deliveryMode,deliveryChargeCents:k.deliveryChargeCents,vatCents:0,totalCents:k.totalCents},lockedLandedCents:k.landedCents,quoteApprovedBy:q.approved_by,lockedLineRefs:lines.map(l=>l.lineReference)};
   }
+  function verifyCredit(a:Actor,p:z.infer<typeof receiptInputSchema>){
+    const tenant=a.tid;
+    const o=order(p.id,tenant),k=bankKey(p.bankReference);
+          const prior=db.prepare('SELECT * FROM ops_receipts WHERE tenant_id=? AND bank_key=?').get(tenant,k) as ReceiptRow|undefined;
+          if(prior){must(prior.order_id===o.id&&prior.amount_cents===p.amountCents&&prior.credit_date===p.creditDate&&prior.evidence===p.evidence,'DUPLICATE_BANK_CREDIT');return {body:{order:view(o,a),receipt:safeReceipt(o,prior)},status:200};}
+          must(o.version===p.version,'STALE_ORDER');must(p.creditDate>=o.accepted_date&&p.creditDate<=today(),'INVALID_CREDIT_DATE');
+          const balance=amounts(o,receipts(o));must(!balance.cleared&&p.amountCents<=balance.outstandingCents,'OVERPAYMENT_REVIEW_REQUIRED');
+          const id=randomUUID(),cumulative=balance.clearedCents+p.amountCents,outstanding=balance.outstandingCents-p.amountCents;
+          db.prepare('INSERT INTO ops_receipts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id,tenant,o.id,ref('R',id),p.bankReference,k,p.creditDate,today(),p.amountCents,cumulative,outstanding,p.evidence,a.oid,now());
+          db.prepare('UPDATE ops_orders SET version=version+1 WHERE id=? AND tenant_id=?').run(o.id,tenant);
+          event(o,a,'bank-credit-verified-receipt-issued',id);
+          const r=db.prepare('SELECT * FROM ops_receipts WHERE id=?').get(id) as ReceiptRow;
+          return {body:{order:view(order(o.id,tenant),a),receipt:safeReceipt(o,r)},status:201};
+  }
+  const bank=createBankWorkflow(db,clock,write,tenant=>(db.prepare('SELECT * FROM ops_orders WHERE tenant_id=?').all(tenant) as OrderRow[]).map(o=>({
+    id:o.id,reference:o.reference,invoiceReference:o.invoice_reference,quoteReference:parse(o).invoice.quoteReference,version:o.version,acceptedDate:o.accepted_date,outstandingCents:amounts(o,receipts(o)).outstandingCents
+  })),(a,p)=>verifyCredit(a,p).body);
   async function handle(path:string,a:Actor,payload:unknown){
     const admin=hasRole(a,'Admin'),tenant=a.tid;
     try{
       must(hasRole(a,'Admin','Manager','SalesRep'),'FORBIDDEN',403);
+      if(path.startsWith('/api/operations/bank/'))return await bank.handle(path,a,payload);
       if(path===prefix+'for-quote'){const {id}=orderIdSchema.parse(payload);quote(id,tenant);const o=byQuote(id,tenant);return ok({order:o?view(o,a):null});}
       if(path===prefix+'get'){const {id}=orderIdSchema.parse(payload);return ok({order:view(order(id,tenant),a)});}
       if(path===prefix+'issue'){
@@ -89,18 +108,7 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
       }
       if(path===prefix+'verify-credit'){
         must(admin,'FORBIDDEN',403);const p=receiptInputSchema.parse(payload);
-        return write(()=>{const o=order(p.id,tenant),k=bankKey(p.bankReference);
-          const prior=db.prepare('SELECT * FROM ops_receipts WHERE tenant_id=? AND bank_key=?').get(tenant,k) as ReceiptRow|undefined;
-          if(prior){must(prior.order_id===o.id&&prior.amount_cents===p.amountCents&&prior.credit_date===p.creditDate&&prior.evidence===p.evidence,'DUPLICATE_BANK_CREDIT');return ok({order:view(o,a),receipt:safeReceipt(o,prior)});}
-          must(o.version===p.version,'STALE_ORDER');must(p.creditDate>=o.accepted_date&&p.creditDate<=today(),'INVALID_CREDIT_DATE');
-          const balance=amounts(o,receipts(o));must(!balance.cleared&&p.amountCents<=balance.outstandingCents,'OVERPAYMENT_REVIEW_REQUIRED');
-          const id=randomUUID(),cumulative=balance.clearedCents+p.amountCents,outstanding=balance.outstandingCents-p.amountCents;
-          db.prepare('INSERT INTO ops_receipts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id,tenant,o.id,ref('R',id),p.bankReference,k,p.creditDate,today(),p.amountCents,cumulative,outstanding,p.evidence,a.oid,now());
-          db.prepare('UPDATE ops_orders SET version=version+1 WHERE id=? AND tenant_id=?').run(o.id,tenant);
-          event(o,a,'bank-credit-verified-receipt-issued',id);
-          const r=db.prepare('SELECT * FROM ops_receipts WHERE id=?').get(id) as ReceiptRow;
-          return ok({order:view(order(o.id,tenant),a),receipt:safeReceipt(o,r)},201);
-        });
+        return write(()=>{must(!bank.hasStaged(tenant,bankKey(p.bankReference)),'BANK_REVIEW_REQUIRED');return verifyCredit(a,p);});
       }
       if(path===prefix+'export'){
         must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);

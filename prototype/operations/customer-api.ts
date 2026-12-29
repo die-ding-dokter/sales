@@ -213,7 +213,7 @@ export function createCustomerApi({auth, path, clock=Date.now, confirmationOrigi
       });
       const admin = hasRole(actor,'Admin');
       if (method !== 'POST') return {status:405,body:{error:'METHOD_NOT_ALLOWED'}};
-      if (pathname.startsWith('/api/operations/orders/')) return await orders.handle(pathname,actor,payload);
+      if (pathname.startsWith('/api/operations/orders/')||pathname.startsWith('/api/operations/bank/')) return await orders.handle(pathname,actor,payload);
       if (pathname.startsWith('/api/operations/quotes/')) return await quotes.handle(pathname,actor,payload);
       if (/^\/api\/operations\/(catalogue|needs|proposals|sales)\//.test(pathname)) return sales.handle(pathname,actor,payload);
       if (pathname === routePrefix) {

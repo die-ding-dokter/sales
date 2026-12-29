@@ -39,3 +39,7 @@
  body.print-order #quote-workflow,body.print-order #order-stage,body.print-order #order-document{display:block!important;border:0;padding:0;margin:0;box-shadow:none;background:#fff;color:#000}
  #order-document tr{break-inside:avoid}
 }
+
+@media print{#bank-panel{display:none!important}}
+
+#bank-list{display:grid;gap:12px} #bank-list .bank-item{border:1px solid #cfd8e3;border-radius:8px;padding:14px;overflow-wrap:anywhere} #bank-list .bank-item p{margin:.5rem 0;} #bank-list .bank-item strong{display:block} #bank-list form{margin-top:.75rem} #bank-batches p{overflow-wrap:anywhere}
