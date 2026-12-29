@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,10 +21,11 @@ type Reply={status:number; body:any; cookies:string[]; headers:import('node:http
 test('real invitation sessions protect persistent customer HTTP routes and audit',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'ddd-customer-pilot-')),path=join(dir,'pilot.sqlite');
   let service:any, operations:any, server:any;
+  let now=Date.now();
   const identify=async(token:string)=>identities[token as keyof typeof identities];
   async function start(){
-    service=createPersistentAuth({path,verifyIdentity:identify});
-    operations=createCustomerApi({auth:service,path});
+    service=createPersistentAuth({path,verifyIdentity:identify,clock:()=>now});
+    operations=createCustomerApi({auth:service,path,clock:()=>now});
     server=createDevAuthServer({service,clientId:'fixture.apps.googleusercontent.com',origin,operations});
     await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
   }
@@ -96,16 +98,95 @@ test('real invitation sessions protect persistent customer HTTP routes and audit
   assert.equal(audit.body.entries[0].action,'customer-created');
   assert.ok(audit.body.entries[0].at);
   assert.equal(JSON.stringify(audit.body).includes(sample.email),false);
+  await t.test('shared amendments retain attribution, validate changes and atomically record pending confirmation',async()=>{
+    const route=prefix+'/amend';
+    const change={id:c.id,version:1,changes:{name:'Fixture Customer Revised',email:'updated@example.test',notes:'Updated fixture notes'}};
+    assert.equal((await call(route,change)).status,401);
+    assert.equal((await call(route,change,'ddd_dev_session='+'z'.repeat(43))).status,401);
+    assert.equal((await call(route,change,two.cookie,{Origin:'https://untrusted.example'})).status,403);
+    assert.equal((await call(route,{...change,id:'nonexistent-fixture'},two.cookie)).status,404);
+    assert.equal((await call(route,{...change,version:0},two.cookie)).status,400);
+    for(const changes of [
+      {ownerId:two.actor.id},{id:'another-id'},{code:'DDD-C-CHANGED'},{tenantId:'other'},
+      {commission:100},{confirmationStatus:'confirmed'},{email:'not-an-email'},
+      {name:' '},{email:'',phone:''},{province:'Invalid province'}
+    ]) assert.equal((await call(route,{...change,changes},two.cookie)).status,400);
+    assert.equal((await call(route,{...change,actorId:one.actor.id},two.cookie)).status,400);
+    const amended=await call(route,change,two.cookie);
+    assert.equal(amended.status,200);
+    assert.equal(amended.body.confirmationStatus,'pending');
+    assert.match(amended.body.amendmentId,/^[0-9a-f-]{36}$/);
+    const updated=amended.body.customer;
+    assert.equal(updated.id,c.id);
+    assert.equal(updated.code,c.code);
+    assert.equal(updated.createdAt,c.createdAt);
+    assert.equal(updated.version,2);
+    assert.equal(updated.name,change.changes.name);
+    assert.equal(updated.email,change.changes.email);
+    assert.equal(updated.notes,change.changes.notes);
+    assert.equal(updated.phone,c.phone);
+    assert.equal(updated.deliveryAddress,c.deliveryAddress);
+    assert.equal('ownerId' in updated,false);
+    const byNewEmail=await call(prefix+'/search',{query:change.changes.email},one.cookie);
+    assert.equal(byNewEmail.body.customers[0].id,c.id);
+    assert.equal((await call(prefix+'/search',{query:sample.email},one.cookie)).body.customers.length,0);
+    const headOffice=await call(prefix+'/search',{query:c.code},admin.cookie);
+    assert.equal(headOffice.body.customers[0].ownerId,one.actor.id);
+    const stale=await call(route,change,one.cookie);
+    assert.equal(stale.status,409);
+    assert.equal(stale.body.error,'STALE_CUSTOMER_VERSION');
+    const noop=await call(route,{id:c.id,version:2,changes:{notes:change.changes.notes}},two.cookie);
+    assert.equal(noop.status,200);
+    assert.equal(noop.body.customer.version,2);
+    assert.equal('amendmentId' in noop.body,false);
+    assert.equal((await call(prefix+'/audit',{},two.cookie)).status,403);
+    const log=await call(prefix+'/audit',{},admin.cookie);
+    assert.equal(log.body.entries.length,2);
+    assert.equal(log.body.entries[1].action,'customer-amended');
+    assert.equal(log.body.entries[1].actorId,two.actor.id);
+    assert.equal(log.body.entries[1].customerId,c.id);
+    const db=new DatabaseSync(path);
+    try{
+      const stored=db.prepare('SELECT * FROM ops_customer_amendments').all() as any[];
+      assert.equal(stored.length,1);
+      assert.equal(stored[0].id,amended.body.amendmentId);
+      assert.equal(stored[0].customer_id,c.id);
+      assert.equal(stored[0].actor_id,two.actor.id);
+      assert.equal(stored[0].version,2);
+      assert.equal(stored[0].confirmation_status,'pending');
+      assert.equal(stored[0].at,log.body.entries[1].at);
+      assert.equal(JSON.parse(stored[0].before_json).email,sample.email);
+      assert.equal(JSON.parse(stored[0].after_json).email,change.changes.email);
+      assert.equal(JSON.parse(stored[0].before_json).notes,sample.notes);
+      assert.equal(JSON.parse(stored[0].after_json).notes,change.changes.notes);
+      // A failed audit insert must roll back both the amendment and record update.
+      db.exec("CREATE TRIGGER fixture_fail_audit BEFORE INSERT ON ops_customer_audit WHEN NEW.action='customer-amended' BEGIN SELECT RAISE(ABORT,'fixture audit failure'); END");
+      const failed=await call(route,{id:c.id,version:2,changes:{name:'Must roll back'}},two.cookie);
+      assert.equal(failed.status,500);
+      const unchanged=await call(prefix+'/search',{query:c.code},admin.cookie);
+      assert.equal(unchanged.body.customers[0].version,2);
+      assert.equal(unchanged.body.customers[0].name,updated.name);
+      assert.equal(db.prepare('SELECT * FROM ops_customer_amendments').all().length,1);
+      assert.equal((await call(prefix+'/audit',{},admin.cookie)).body.entries.length,2);
+      db.exec('DROP TRIGGER fixture_fail_audit');
+    }finally{db.close();}
+  });
   // Both the real session and customer record survive a process restart.
   await stop();await start();
   const restarted=await call(prefix+'/search',{query:c.code},one.cookie);
   assert.equal(restarted.status,200);
   assert.equal(restarted.body.customers[0].id,c.id);
+  assert.equal(restarted.body.customers[0].version,2);
+  assert.equal(restarted.body.customers[0].email,'updated@example.test');
   assert.equal((await call('/api/admin/status',{userId:one.actor.id,status:'suspended'},admin.cookie)).status,200);
   assert.equal((await call(prefix+'/search',{query:c.code},one.cookie)).status,401);
   assert.equal((await call(prefix,sample,one.cookie)).status,401);
+  assert.equal((await call(prefix+'/amend',{id:c.id,version:2,changes:{name:'Denied'}},one.cookie)).status,401);
   assert.equal((await call(prefix+'/search',{query:c.code},admin.cookie)).body.customers[0].id,c.id);
   assert.equal((await call('/api/auth/logout',{},two.cookie)).status,200);
   assert.equal((await call(prefix+'/search',{query:c.code},two.cookie)).status,401);
+  assert.equal((await call(prefix+'/amend',{id:c.id,version:2,changes:{name:'Denied'}},two.cookie)).status,401);
+  now+=2*60*60*1000+1;
+  assert.equal((await call(prefix+'/amend',{id:c.id,version:2,changes:{name:'Expired'}},admin.cookie)).status,401);
 });
 

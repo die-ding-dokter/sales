@@ -4,7 +4,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { z, ZodError } from 'zod';
-import { createCustomer, canSeeCustomer, customerDetailsSchema, type Customer } from '../../shared/customer.js';
+import { createCustomer, canSeeCustomer, customerSchema, customerDetailsSchema, type Customer } from '../../shared/customer.js';
 import { actorFromSession } from '../../shared/session-actor.js';
 import { DomainError, hasRole } from '../../shared/model.js';
 
@@ -15,6 +15,7 @@ type Row = { id: string; code: string; tenant_id: string; owner_id: string;
   created_at: string; updated_at: string; version: number; details_json: string };
 const routePrefix = '/api/operations/customers';
 const querySchema = z.object({ query: z.string().trim().min(2).max(160) }).strict();
+const amendmentSchema = z.object({id:z.string().min(1).max(100),version:z.number().int().positive(),changes:z.object({name:z.string().optional(),email:z.string().optional(),phone:z.string().optional(),kind:z.enum(['Individual','Business']).optional(),...customerDetailsSchema.shape}).strict()}).strict();
 const auditSchema = z.object({ after: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional() }).strict();
 const normal = (value: string) => value.normalize('NFKC').toLowerCase();
 // Whitelist persisted optional metadata; no arbitrary JSON keys cross the API.
@@ -46,6 +47,11 @@ export function createCustomerApi({auth, path, clock=Date.now}: {
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL, details_json TEXT NOT NULL DEFAULT '{}'
       );
       CREATE INDEX IF NOT EXISTS ops_customers_owner ON ops_customers(tenant_id,owner_id);
+      CREATE TABLE IF NOT EXISTS ops_customer_amendments(
+        id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, customer_id TEXT NOT NULL REFERENCES ops_customers(id),
+        actor_id TEXT NOT NULL REFERENCES users(id), at TEXT NOT NULL, version INTEGER NOT NULL,
+        before_json TEXT NOT NULL, after_json TEXT NOT NULL, confirmation_status TEXT NOT NULL DEFAULT 'pending'
+      );
       CREATE TABLE IF NOT EXISTS ops_customer_audit(
         sequence INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL,
         actor_id TEXT NOT NULL REFERENCES users(id), target_id TEXT NOT NULL REFERENCES ops_customers(id),
@@ -109,6 +115,25 @@ export function createCustomerApi({auth, path, clock=Date.now}: {
           ORDER BY name_search,id LIMIT 51`).all(actor.tid,q,q,q,q,q) as unknown as Row[];
         const visible=rows.filter(r=>canSeeCustomer(actor,toCustomer(r)));
         return {status:200,body:{customers:visible.slice(0,50).map(r=>view(r,admin)),more:visible.length>50}};
+      }
+      if (pathname === routePrefix+'/amend') {
+        if (!hasRole(actor,'SalesRep','Manager','Admin')) throw new DomainError(403,'Sales access is required.');
+        const {id,version,changes}=amendmentSchema.parse(payload);
+        return write(() => {
+          const row=db.prepare('SELECT * FROM ops_customers WHERE id=? AND tenant_id=?').get(id,actor.tid) as unknown as Row|undefined;
+          if (!row || !canSeeCustomer(actor,toCustomer(row))) return {status:404,body:{error:'NOT_FOUND'}};
+          if (row.version!==version) return {status:409,body:{error:'STALE_CUSTOMER_VERSION'}};
+          const before=customerSchema.parse({name:row.name,email:row.email,phone:row.phone,kind:row.kind,...readDetails(row)});
+          const after=customerSchema.parse({...before,...changes});
+          if (JSON.stringify(before)===JSON.stringify(after)) return {status:200,body:{customer:view(row,admin)}};
+          const {name,email,phone,kind,...details}=after;
+          const at=new Date(clock()).toISOString(), amendmentId=randomUUID();
+          const updated:Row={...row,name,email,phone,kind,details_json:JSON.stringify(details),updated_at:at,version:version+1};
+          db.prepare('UPDATE ops_customers SET name=?,email=?,phone=?,kind=?,details_json=?,name_search=?,email_search=?,phone_search=?,updated_at=?,version=? WHERE id=? AND tenant_id=? AND version=?').run(name,email,phone,kind,updated.details_json,normal(name),normal(email),normal(phone),at,updated.version,id,actor.tid,version);
+          db.prepare('INSERT INTO ops_customer_amendments(id,tenant_id,customer_id,actor_id,at,version,before_json,after_json) VALUES(?,?,?,?,?,?,?,?)').run(amendmentId,actor.tid,id,actor.oid,at,updated.version,JSON.stringify(before),JSON.stringify(after));
+          db.prepare('INSERT INTO ops_customer_audit(tenant_id,actor_id,target_id,action,at) VALUES(?,?,?,?,?)').run(actor.tid,actor.oid,id,'customer-amended',at);
+          return {status:200,body:{customer:view(updated,admin),amendmentId,confirmationStatus:'pending'}};
+        });
       }
       if (pathname === routePrefix+'/audit') {
         if (!admin) throw new DomainError(403,'Head office access required.');
