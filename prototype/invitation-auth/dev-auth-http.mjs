@@ -8,6 +8,7 @@ const frontend = new Map([
   ['/', ['text/html', 'auth-ui.html']],
   ['/auth-ui.js', ['text/javascript', 'auth-ui.js']],
   ['/auth-ui.css', ['text/css', 'auth-ui.css']],
+  ['/sales-ui.js', ['text/javascript', 'sales-ui.js']],
   ['/confirm', ['text/html','customer-confirm.html']],
   ['/customer-confirm.js', ['text/javascript','customer-confirm.js']]
 ]);
@@ -38,10 +39,10 @@ function respond(res,status,data,headers={}){
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'",...headers});
   res.end(JSON.stringify(data));
 }
-async function body(req){
+async function body(req,maxBytes=32768){
   if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))throw new AuthError('JSON_REQUIRED');
   let size=0;const chunks=[];
-  for await(const chunk of req){size+=chunk.length;if(size>32768)throw new AuthError('BODY_TOO_LARGE');chunks.push(chunk);}
+  for await(const chunk of req){size+=chunk.length;if(size>maxBytes)throw new AuthError('BODY_TOO_LARGE');chunks.push(chunk);}
   let b;try{b=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw new AuthError('INVALID_JSON');}
   if(!b||Array.isArray(b)||typeof b!=='object')throw new AuthError('INVALID_JSON');
   return b;
@@ -85,7 +86,13 @@ export function createDevAuthServer({service,clientId,origin='http://localhost:5
       if(req.method==='GET'&&path==='/api/admin/users'){respond(res,200,{users:service.users(session)});return;}
       if(req.method==='GET'&&path==='/api/admin/audit'){respond(res,200,{audit:service.audit(session)});return;}
       if(req.method!=='POST'){respond(res,404,{error:'NOT_FOUND'});return;}
-      const b=await body(req);
+      const publishing=path==='/api/operations/catalogue/publish';
+      if(publishing){
+        if(!operations){respond(res,404,{error:'NOT_FOUND'});return;}
+        if(!session)throw new AuthError('UNAUTHENTICATED');
+        if(service.session(session).role!=='head-office')throw new AuthError('FORBIDDEN');
+      }
+      const b=await body(req,publishing?1_600_000:32768);
       // Opt-in customer pilot: only after existing host, origin, fetch-site,
       // cookie and bounded JSON checks. The business handler revalidates session.
       if(path.startsWith('/api/operations/')){

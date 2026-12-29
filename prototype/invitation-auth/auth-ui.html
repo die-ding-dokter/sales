@@ -73,11 +73,53 @@
           <strong id="selected-name"></strong>
           <p id="selected-code" class="customer-code"></p>
           <p id="selected-contact"></p>
-          <small>Use this customer code for future correspondence. Quotation and ticket linkage will be added in the next development stage.</small>
+          <small>Use this customer code for future correspondence. Continue below to record needs and prepare a proposal.</small>
           <p id="selected-confirmation" class="confirmation-state" hidden></p>
           <div class="customer-actions"><button id="customer-edit" type="button">Amend details</button><button id="customer-resend" type="button" class="secondary" hidden>Retry / replace confirmation email</button><button id="customer-cancel-amendment" type="button" class="danger" hidden>Cancel pending request</button><button id="customer-clear" type="button" class="secondary">Clear selection</button></div>
         </aside>
       </div>
+    </section>
+    <section id="catalogue-publisher" class="panel" hidden>
+      <h2>Publish approved catalogue</h2>
+      <p class="muted">Head Office only: download the safe V7_Catalog_Export tab as CSV. Never upload the supplier or pricing workbooks. Publishing replaces the previous development snapshot; existing proposals remain unchanged.</p>
+      <p id="catalogue-status" role="status"></p>
+      <button id="catalogue-refresh" type="button" class="secondary">Check catalogue status</button>
+      <form id="catalogue-publish"><label for="catalogue-file">Approved export CSV</label><input id="catalogue-file" type="file" accept=".csv,text/csv" required><button type="submit">Publish catalogue</button></form>
+      <p id="catalogue-publish-message" class="message" role="status"></p>
+    </section>
+    <section id="sales-workspace" class="panel" hidden>
+      <h2>Needs assessment → product selection → proposal</h2>
+      <p id="sales-customer" class="customer-code"></p>
+      <p id="sales-message" class="message" role="status"></p>
+      <form id="needs-form" autocomplete="off">
+        <h3>1. Record customer requirements</h3>
+        <label for="needs-requirement">Intended use and requirements (shown on proposal)</label><textarea id="needs-requirement" minlength="3" maxlength="1200" rows="3" required></textarea>
+        <div class="sales-fields">
+          <div><label for="needs-category">Product category</label><select id="needs-category"></select></div>
+          <div><label for="needs-brand">Preferred brand (optional)</label><input id="needs-brand" maxlength="100"></div>
+          <div><label for="needs-condition">Condition</label><select id="needs-condition"></select></div>
+          <div><label for="needs-ram">Minimum RAM (GB)</label><input id="needs-ram" type="number" min="0" max="4096" step="1"></div>
+          <div><label for="needs-budget">Maximum unit budget (R)</label><input id="needs-budget" type="number" min="0.01" max="1000000" step="0.01"></div>
+          <div><label for="needs-followup">Next follow-up date</label><input id="needs-followup" type="date"></div>
+        </div>
+        <button type="submit">Save needs &amp; find products</button>
+      </form>
+      <div id="sales-products" hidden>
+        <h3>2. Select products</h3><p id="assessment-summary"></p>
+        <form id="product-search"><div class="sales-fields"><div><label for="product-mode">Search mode</label><select id="product-mode"><option value="suggested">Suggested matches</option><option value="browse">Browse add-ons / alternatives</option></select></div>
+        <div><label for="product-category">Browse category</label><select id="product-category"></select></div><div><label for="product-query">Search description or code</label><input id="product-query" maxlength="160"></div></div><button type="submit">Search catalogue</button></form>
+        <p id="product-message" role="status"></p><div id="product-results" class="sales-results"></div>
+        <h3>3. Prepare proposal</h3><div id="proposal-lines"></div><p id="proposal-total"></p>
+        <button id="proposal-create" type="button" disabled>Generate proposal draft</button>
+      </div>
+      <article id="proposal-preview" class="proposal-preview" hidden>
+        <h2>Die Ding Dokter (Pty) Ltd</h2><h3>Product proposal — estimate only</h3>
+        <div id="proposal-content"></div>
+        <button id="proposal-print" class="secondary no-print" type="button">Print / save PDF</button>
+        <div id="proposal-export" class="no-print" hidden><p class="muted">Head Office: export to the private V7 registers. Check existing references before appending rows as values; do not import into live data or duplicate an existing draft.</p><button id="proposal-export-button" type="button" class="secondary">Export Sheets rows</button><div id="proposal-export-links"></div></div>
+      </article>
+      <div class="section-head"><h3>Saved needs and proposals</h3><button id="sales-history" class="secondary" type="button">Refresh history</button></div>
+      <div id="sales-history-results" class="sales-results"></div>
     </section>
     <section id="admin" hidden>
       <div class="grid">

@@ -3,3 +3,22 @@
 
 .customer-panel h3{font-size:16px;margin:0 0 8px}.customer-panel .section-head p{margin:4px 0 0}.customer-layout{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:24px;align-items:start}.search-line{display:flex;gap:8px;align-items:stretch}.search-line input{min-width:0}.search-line button{margin:0;white-space:nowrap}.customer-create,.customer-selected{border:1px solid #dce4ea;background:#f7fafc;border-radius:9px;padding:18px;min-width:0}.customer-code{font:600 13px ui-monospace,Consolas,monospace;overflow-wrap:anywhere;background:#e5eff5;padding:9px;border-radius:6px;color:#16354b}.customer-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.customer-actions button{margin-top:0}.customer-results{display:grid;gap:8px;margin:8px 0 16px;max-height:400px;overflow:auto}.customer-result{width:100%;text-align:left;display:grid;gap:3px;padding:11px 13px;border-color:#c7d5e0;overflow-wrap:anywhere}.customer-result small{display:block;font-size:12px}.customer-result strong{font-size:14px}.customer-selected p{overflow-wrap:anywhere;white-space:pre-line}.customer-selected strong{overflow-wrap:anywhere}.customer-create form small{display:block;margin-top:8px}@media(max-width:650px){.customer-layout{grid-template-columns:1fr}.customer-panel .section-head{align-items:flex-start}.search-line{flex-wrap:wrap}.search-line button{width:100%}}
 .confirmation-state{background:#fff8e6;border:1px solid #e4d2a5;border-radius:7px;padding:10px;font-size:13px;color:#66471a}.login td{overflow-wrap:anywhere;max-width:190px}.login th{white-space:normal}
+
+/* Guided sales stage: existing portal visual system, responsive product grid. */
+.sales-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:.8rem;margin-bottom:1rem}
+#needs-requirement{width:100%;min-height:80px;padding:.7rem;font:inherit;border:1px solid #b8c3cf;border-radius:6px;resize:vertical}
+.sales-results{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:.7rem;margin:.7rem 0 1.2rem}
+.sales-product{border:1px solid #cfd8e3;border-radius:8px;padding:.85rem;display:flex;flex-direction:column;gap:.45rem;align-items:flex-start}
+.sales-line{display:grid;grid-template-columns:minmax(120px,1fr) 70px 120px auto;gap:.6rem;align-items:center;border-bottom:1px solid #d6dde4;padding:.6rem 0}
+.sales-line input{width:70px}.proposal-preview{margin:1.5rem 0;padding:1.2rem;border:1px solid #aebdca;background:#fff;color:#152536;overflow-wrap:anywhere}
+.proposal-preview td,.proposal-preview th{white-space:normal;padding:.65rem;text-align:left;vertical-align:top}
+@media(max-width:600px){.sales-line{grid-template-columns:1fr 70px}.proposal-preview{padding:.6rem}.proposal-preview td,.proposal-preview th{font-size:.8rem;padding:.3rem}}
+@media print{
+  body:has(#proposal-preview:not([hidden]))>header{display:none!important}
+  body:has(#proposal-preview:not([hidden])) main>section:not(#workspace),
+  body:has(#proposal-preview:not([hidden])) #workspace>:not(#sales-workspace),
+  body:has(#proposal-preview:not([hidden])) #sales-workspace>:not(#proposal-preview),
+  body:has(#proposal-preview:not([hidden])) #proposal-preview .no-print{display:none!important}
+  body:has(#proposal-preview:not([hidden])) main,body:has(#proposal-preview:not([hidden])) #sales-workspace,body:has(#proposal-preview:not([hidden])) #proposal-preview{width:100%;max-width:none;margin:0;padding:0;border:0;box-shadow:none;background:#fff;color:#000}
+  #proposal-preview tr{break-inside:avoid}
+}

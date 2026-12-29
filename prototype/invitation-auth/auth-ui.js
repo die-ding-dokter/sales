@@ -1,3 +1,4 @@
+import { createSalesUI } from './sales-ui.js';
 // Development browser client. Authorization always comes from the server.
 const $ = id => document.getElementById(id);
 const show = (id, visible=true) => { $(id).hidden = !visible; };
@@ -31,11 +32,12 @@ async function api(path,data){
   if(!response.ok){const e=new Error('Request rejected');e.code=result.error;e.status=response.status;throw e;}
   return result;
 }
+const salesUI=createSalesUI({api,onSessionError:e=>{if(e.status===401)signedOut('Your session has ended. Sign in again.');}});
 function clearInvite(){
   pendingInviteUserId=null;$('invite-link').value='';message('invite-description');show('invite-panel',false);
 }
 function clearPrivate(){
-  profileEpoch++;actor=null;customerEnabled=false;resetCustomers();clearInvite();$('users').replaceChildren();$('audit').replaceChildren();
+  profileEpoch++;actor=null;customerEnabled=false;salesUI.resetAccount(false);resetCustomers();clearInvite();$('users').replaceChildren();$('audit').replaceChildren();
   $('register').reset();message('whoami');message('territories');message('workspace-heading');message('role');message('workspace-message');
   show('workspace',false);show('admin',false);show('associate',false);show('logout',false);
 }
@@ -57,7 +59,7 @@ function showActor(value,features){
   message('territories',value.territories.join(', ')||'None assigned');
   show('admin',admin);show('associate',!admin);
   customerEnabled=features?.customers===true;
-  resetCustomers();show('customers',customerEnabled);show('customer-pending-panel',customerEnabled&&admin);
+  resetCustomers();salesUI.resetAccount(customerEnabled&&admin);show('customers',customerEnabled);show('customer-pending-panel',customerEnabled&&admin);
   message('customer-scope',admin?'Head Office: search across all authorised customer records.':'Search all authorised customer records. Original sales attribution is protected.');
   message('associate-status',customerEnabled?'Start with the customer register below.':'Authentication is active. Sales and service-ticket data are not connected in this development build.');
   message('workspace-message',invitation?'An invitation was opened while signed in. Sign out before activating another account.':'');
@@ -198,7 +200,7 @@ function customerLock(locked){
   for(const el of $('customers').querySelectorAll('button,input,select'))el.disabled=locked;
 }
 function clearCustomerSelection(){
-  selectedCustomer=null;editingCustomer=false;
+  selectedCustomer=null;editingCustomer=false;salesUI.select(null);
   for(const id of ['selected-name','selected-code','selected-contact','selected-confirmation','customer-form-code'])message(id);
   show('selected-confirmation',false);show('customer-selected',false);show('customer-resend',false);show('customer-cancel-amendment',false);
 }
@@ -237,7 +239,7 @@ function resetCustomers(){
 }
 function selectCustomer(customer){
   resetCustomerForm();show('customer-create-panel',false);message('customer-create-message');
-  selectedCustomer=customer;
+  selectedCustomer=customer;salesUI.select(customer);
   message('selected-name',customer.name);message('selected-code',customer.code);
   message('selected-contact',[customer.customerType??customer.kind,customer.contactPerson,customer.email,customer.phone,customer.province,customer.deliveryAddress,customer.billingAddress,customer.status,customer.followUpDate,customer.notes].filter(Boolean).join('\n'));
   displayConfirmation(customer);show('customer-selected');
