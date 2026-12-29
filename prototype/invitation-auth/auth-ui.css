@@ -14,11 +14,20 @@
 .proposal-preview td,.proposal-preview th{white-space:normal;padding:.65rem;text-align:left;vertical-align:top}
 @media(max-width:600px){.sales-line{grid-template-columns:1fr 70px}.proposal-preview{padding:.6rem}.proposal-preview td,.proposal-preview th{font-size:.8rem;padding:.3rem}}
 @media print{
-  body:has(#proposal-preview:not([hidden]))>header{display:none!important}
-  body:has(#proposal-preview:not([hidden])) main>section:not(#workspace),
-  body:has(#proposal-preview:not([hidden])) #workspace>:not(#sales-workspace),
-  body:has(#proposal-preview:not([hidden])) #sales-workspace>:not(#proposal-preview),
-  body:has(#proposal-preview:not([hidden])) #proposal-preview .no-print{display:none!important}
-  body:has(#proposal-preview:not([hidden])) main,body:has(#proposal-preview:not([hidden])) #sales-workspace,body:has(#proposal-preview:not([hidden])) #proposal-preview{width:100%;max-width:none;margin:0;padding:0;border:0;box-shadow:none;background:#fff;color:#000}
+  body:not(.print-formal-quote):has(#proposal-preview:not([hidden]))>header{display:none!important}
+  body:not(.print-formal-quote):has(#proposal-preview:not([hidden])) main>section:not(#workspace),
+  body:not(.print-formal-quote):has(#proposal-preview:not([hidden])) #workspace>:not(#sales-workspace),
+  body:not(.print-formal-quote):has(#proposal-preview:not([hidden])) #sales-workspace>:not(#proposal-preview),
+  body:not(.print-formal-quote):has(#proposal-preview:not([hidden])) #proposal-preview .no-print{display:none!important}
+  body:not(.print-formal-quote):has(#proposal-preview:not([hidden])) main,body:not(.print-formal-quote):has(#proposal-preview:not([hidden])) #sales-workspace,body:not(.print-formal-quote):has(#proposal-preview:not([hidden])) #proposal-preview{width:100%;max-width:none;margin:0;padding:0;border:0;box-shadow:none;background:#fff;color:#000}
   #proposal-preview tr{break-inside:avoid}
+}
+#quote-review-lines fieldset{border:1px solid #cfd8e3;border-radius:8px;margin:.8rem 0;padding:.8rem;min-width:0}
+#quote-review-lines legend{font-weight:600;max-width:100%;overflow-wrap:anywhere}
+#quote-workflow textarea{width:100%;padding:.65rem;font:inherit;resize:vertical;border:1px solid #b8c3cf;border-radius:6px}
+#quote-status{font-weight:600}
+@media print{
+  body.print-formal-quote>header,body.print-formal-quote main>section:not(#workspace),body.print-formal-quote #workspace>:not(#sales-workspace),body.print-formal-quote #sales-workspace>:not(#quote-workflow),body.print-formal-quote #quote-workflow>:not(#formal-quote-document),body.print-formal-quote #formal-quote-document .no-print{display:none!important}
+  body.print-formal-quote #quote-workflow{display:block!important;border:0;padding:0;margin:0;box-shadow:none}
+  body.print-formal-quote #formal-quote-document{border:0;padding:0;margin:0;box-shadow:none}
 }

@@ -9,13 +9,16 @@ const frontend = new Map([
   ['/auth-ui.js', ['text/javascript', 'auth-ui.js']],
   ['/auth-ui.css', ['text/css', 'auth-ui.css']],
   ['/sales-ui.js', ['text/javascript', 'sales-ui.js']],
+  ['/quote-ui.js', ['text/javascript','quote-ui.js']],
+  ['/quote-response', ['text/html','quote-response.html']],
+  ['/quote-response.js', ['text/javascript','quote-response.js']],
   ['/confirm', ['text/html','customer-confirm.html']],
   ['/customer-confirm.js', ['text/javascript','customer-confirm.js']]
 ]);
 function serveFrontend(res,path){
   const [type,file]=frontend.get(path);
   const bytes=readFileSync(new URL(file,import.meta.url));
-  const customerConfirmation=path==='/confirm'||path==='/customer-confirm.js';
+  const customerConfirmation=path==='/confirm'||path==='/customer-confirm.js'||path==='/quote-response'||path==='/quote-response.js';
   res.writeHead(200,{'Content-Type':type+'; charset=utf-8','Content-Length':bytes.length,'Cache-Control':'no-store',
     'X-Content-Type-Options':'nosniff','Referrer-Policy':customerConfirmation?'no-referrer':'no-referrer-when-downgrade','Cross-Origin-Opener-Policy':'same-origin-allow-popups',
     'Content-Security-Policy':customerConfirmation?"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'":"default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; img-src 'self' data:; connect-src 'self' https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"});
@@ -78,7 +81,7 @@ export function createDevAuthServer({service,clientId,origin='http://localhost:5
       if(path.startsWith('/api/')&&((req.headers.origin!==undefined&&req.headers.origin!==origin)||fetchSite==='cross-site'||fetchSite==='same-site')){respond(res,403,{error:'FORBIDDEN'});return;}
       const cookies=readCookies(req,[COOKIE,BINDING]),session=cookies.get(COOKIE);
       if(req.method==='GET'&&frontend.has(path)){
-        if(!operations&&(path==='/confirm'||path==='/customer-confirm.js')){respond(res,404,{error:'NOT_FOUND'});return;}
+        if(!operations&&(path==='/confirm'||path==='/customer-confirm.js'||path==='/quote-response'||path==='/quote-response.js')){respond(res,404,{error:'NOT_FOUND'});return;}
         serveFrontend(res,path);return;
       }
       if(req.method==='GET'&&path==='/api/auth/config'){respond(res,200,{clientId,development:true});return;}

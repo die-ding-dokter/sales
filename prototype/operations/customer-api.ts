@@ -8,6 +8,7 @@ import { createCustomer, canSeeCustomer, customerSchema, customerDetailsSchema, 
 import { actorFromSession } from '../../shared/session-actor.js';
 import { DomainError, hasRole } from '../../shared/model.js';
 import { createSalesWorkflow } from './proposal-api.js';
+import { createFormalQuoteWorkflow } from './formal-quote-api.js';
 
 type Auth = { session(token: string): unknown };
 type ConfirmationMessage = { to: string; subject: string; text: string };
@@ -51,8 +52,8 @@ const view = (r: Row, admin: boolean) => ({
   ...(admin ? {ownerId:r.owner_id} : {})
 });
 
-export function createCustomerApi({auth, path, clock=Date.now, confirmationOrigin='http://localhost:5173', sendConfirmation}: {
-  auth: Auth; path: string; clock?: () => number; confirmationOrigin?: string; sendConfirmation?: Sender
+export function createCustomerApi({auth, path, clock=Date.now, confirmationOrigin='http://localhost:5173', sendConfirmation, sendQuote}: {
+  auth: Auth; path: string; clock?: () => number; confirmationOrigin?: string; sendConfirmation?: Sender; sendQuote?: Sender
 }) {
   // This adapter remains an isolated development service. The configured link
   // origin is never taken from a request, Host header or pasted customer data.
@@ -112,6 +113,8 @@ export function createCustomerApi({auth, path, clock=Date.now, confirmationOrigi
 
   let sales: ReturnType<typeof createSalesWorkflow>;
   try { sales=createSalesWorkflow(db,clock,write); } catch(error) { db.close(); throw error; }
+  let quotes: ReturnType<typeof createFormalQuoteWorkflow>;
+  try { quotes=createFormalQuoteWorkflow(db,clock,write,confirmationOrigin,sendQuote); } catch(error) { db.close(); throw error; }
   const customerRow=(id:string,tenant:string)=>db.prepare('SELECT * FROM ops_customers WHERE id=? AND tenant_id=?').get(id,tenant) as unknown as Row|undefined;
   const amendmentRow=(id:string,tenant:string)=>db.prepare('SELECT * FROM ops_customer_amendments WHERE id=? AND tenant_id=?').get(id,tenant) as unknown as Amendment|undefined;
   const pendingRow=(row:Row)=>db.prepare("SELECT * FROM ops_customer_amendments WHERE tenant_id=? AND customer_id=? AND confirmation_status='pending' ORDER BY rowid DESC LIMIT 1").get(row.tenant_id,row.id) as unknown as Amendment|undefined;
@@ -194,6 +197,8 @@ export function createCustomerApi({auth, path, clock=Date.now, confirmationOrigi
     try {
       if(method==='POST'&&(pathname===routePrefix+'/confirm/review'||pathname===routePrefix+'/confirm/decision'))
         return confirmation(pathname,payload);
+      if(method==='POST'&&['/api/operations/quotes/respond/review','/api/operations/quotes/respond/decision'].includes(pathname))
+        return quotes.publicHandle(pathname,payload);
       const actor = await actorFromSession(session ?? '', token => {
         try { return auth.session(token); }
         catch (error) {
@@ -205,6 +210,7 @@ export function createCustomerApi({auth, path, clock=Date.now, confirmationOrigi
       });
       const admin = hasRole(actor,'Admin');
       if (method !== 'POST') return {status:405,body:{error:'METHOD_NOT_ALLOWED'}};
+      if (pathname.startsWith('/api/operations/quotes/')) return await quotes.handle(pathname,actor,payload);
       if (/^\/api\/operations\/(catalogue|needs|proposals|sales)\//.test(pathname)) return sales.handle(pathname,actor,payload);
       if (pathname === routePrefix) {
         const customer = createCustomer(payload, actor, randomUUID(), new Date(clock()).toISOString());

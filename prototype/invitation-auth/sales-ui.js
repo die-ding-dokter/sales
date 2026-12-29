@@ -1,5 +1,6 @@
 // Development only. All persistence, product eligibility, prices and attribution
 // are enforced by the server; browser state is cleared on selection/account change.
+import { createQuoteUI } from './quote-ui.js';
 const $=id=>document.getElementById(id);
 const show=(id,on=true)=>{$(id).hidden=!on;};
 const msg=(id,value='')=>{$(id).textContent=value;};
@@ -20,12 +21,13 @@ const errorText={
 export function createSalesUI({api,onSessionError}){
   let epoch=0,accountEpoch=0,isAdmin=false,exportURLs=[],customer=null,needs=null,version=0,cart=new Map(),busy=false,publishBusy=false,publishVersion=null,proposal=null,needsRequest=null,proposalRequest=null;
   const call=(name,data)=>api('/api/operations/'+name,data);
+  const quoteUI=createQuoteUI({call,onSessionError});
   const report=(id,e)=>{msg(id,errorText[e.code]??'Request was not completed. Refresh saved history or try again.');if(e.status===401)onSessionError(e);};
   function options(id,values,first){$(id).replaceChildren(new Option(first,''),...values.map(x=>new Option(x,x)));}
   options('needs-category',categories,'Any category');options('needs-condition',conditions,'Any condition');options('product-category',categories,'All categories');
   function lock(on){busy=on;for(const n of $('sales-workspace').querySelectorAll('button,input,select,textarea'))n.disabled=on;if(!on)$('proposal-create').disabled=cart.size===0;}
   function clearExports(){for(const url of exportURLs)URL.revokeObjectURL(url);exportURLs=[];$('proposal-export-links').replaceChildren();}
-  function clearPreview(){proposal=null;clearExports();show('proposal-preview',false);show('proposal-export',false);$('proposal-content').replaceChildren();}
+  function clearPreview(){quoteUI.reset();proposal=null;clearExports();show('proposal-preview',false);show('proposal-export',false);$('proposal-content').replaceChildren();}
   function resetSelection(){
     needs=null;version=0;cart.clear();needsRequest=null;proposalRequest=null;clearPreview();
     $('needs-form').reset();$('product-search').reset();$('product-results').replaceChildren();$('sales-history-results').replaceChildren();$('proposal-lines').replaceChildren();
@@ -99,7 +101,7 @@ export function createSalesUI({api,onSessionError}){
     const table=node('table'),head=node('thead'),tr=node('tr');for(const s of ['Product / specifications','Qty','Unit estimate','Line estimate'])tr.append(node('th',s));head.append(tr);table.append(head);const body=node('tbody');
     for(const l of p.lines){const row=node('tr');row.append(node('td',[l.description,l.salesCode,l.specification,l.ramGB===null?'':l.ramGB+' GB RAM',l.storage,l.screenSize,l.condition].filter(Boolean).join(' · ')),node('td',String(l.quantity)),node('td',rand(l.retailCents)),node('td',rand(l.lineCents)));body.append(row);}
     table.append(body);content.append(table,node('h3','Total estimate: '+rand(p.totalCents)),node('p',p.freeDeliveryEstimate?'Free delivery estimate (product total above R5,000).':'Delivery to be confirmed in final quotation.'),node('p','This is a proposal, not a final quotation or invoice. Subject to Head Office pricing approval, supplier availability and final delivery confirmation. No stock is reserved.'));
-    show('proposal-preview');show('proposal-export',isAdmin);
+    show('proposal-preview');show('proposal-export',isAdmin);quoteUI.open(p,isAdmin);
   }
   $('proposal-create').onclick=async()=>{
     if(busy||!needs||!cart.size||!version)return;const e=epoch;lock(true);proposalRequest??=crypto.randomUUID();

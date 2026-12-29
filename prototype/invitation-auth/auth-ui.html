@@ -118,6 +118,53 @@
         <button id="proposal-print" class="secondary no-print" type="button">Print / save PDF</button>
         <div id="proposal-export" class="no-print" hidden><p class="muted">Head Office: export to the private V7 registers. Check existing references before appending rows as values; do not import into live data or duplicate an existing draft.</p><button id="proposal-export-button" type="button" class="secondary">Export Sheets rows</button><div id="proposal-export-links"></div></div>
       </article>
+      <section id="quote-workflow" class="panel" hidden>
+        <h3>4. Formal quotation</h3>
+        <p id="quote-status" role="status"></p>
+        <p id="quote-message" class="message" role="status"></p>
+        <form id="quote-request-form" hidden><div id="quote-waiver-field" hidden><label for="quote-waiver">Own commission to give up (R, optional)</label><input id="quote-waiver" type="number" min="0" step="0.01" value="0"></div><button type="submit" id="quote-request-button">Request formal quotation</button></form>
+        <form id="quote-review-form" hidden>
+          <h4>Head Office — verify private V7 pricing and supplier stock</h4>
+          <p class="muted">Use current approved V7_Pricing and V7_Product_Review evidence. Recheck supplier stock for this quotation; do not use catalogue availability as a stock promise.</p>
+          <div id="quote-review-lines"></div>
+          <div class="sales-fields">
+            <div><label for="quote-owner-waiver">Approved original associate waiver (R)</label><input id="quote-owner-waiver" type="number" min="0" step="0.01" value="0" required></div>
+            <div><label for="quote-second">Second associate (agreed split)</label><select id="quote-second"><option value="">No split</option></select></div>
+            <div><label for="quote-split">Second allocation (R)</label><input id="quote-split" type="number" min="0" step="0.01" value="0" required></div>
+            <div><label for="quote-second-waiver">Agreed second waiver (R)</label><input id="quote-second-waiver" type="number" min="0" step="0.01" value="0" required></div>
+            <div><label for="quote-company-reduction">Head Office margin reduction (R)</label><input id="quote-company-reduction" type="number" min="0" step="0.01" value="0" required></div>
+            <div><label for="quote-delivery-mode">Delivery arrangement</label><select id="quote-delivery-mode"><option>Collection</option><option>Courier</option></select></div>
+            <div><label for="quote-delivery-charge">Confirmed delivery charge (R)</label><input id="quote-delivery-charge" type="number" min="0" step="0.01" value="0" required></div>
+          </div>
+          <label for="quote-approval-evidence">Approval / pricing / split / delivery evidence (private reference)</label><textarea id="quote-approval-evidence" required maxlength="500" rows="2"></textarea>
+          <button type="submit">Calculate approval preview</button>
+          <div id="quote-review-result" hidden><div id="quote-calculation"></div><button id="quote-approve" type="button">Approve and issue formal quotation</button></div>
+        </form>
+        <article id="formal-quote-document" class="proposal-preview" hidden>
+          <h2>Die Ding Dokter (Pty) Ltd</h2><h3>Formal quotation</h3>
+          <div id="formal-quote-content"></div>
+          <p class="no-print" id="quote-personal-commission"></p>
+          <button class="secondary no-print" type="button" id="quote-print">Print / save quotation PDF</button>
+        </article>
+        <div id="quote-controls" hidden>
+          <button type="button" class="secondary" id="quote-send" hidden>Send / replace customer decision link</button>
+          <p id="quote-delivery-status" class="muted"></p>
+          <button type="button" class="secondary" id="quote-cancel" hidden>Cancel quotation</button>
+          <button type="button" class="secondary" id="quote-export-button" hidden>Export quotation records to Sheets</button><div id="quote-export-links"></div>
+        </div>
+        <form id="quote-decision-form" hidden>
+          <h4>Record a customer's response</h4>
+          <p class="muted">Only record an actual decision communicated by the customer. Retain the source evidence. Acceptance is not payment clearance.</p>
+          <div class="sales-fields">
+            <div><label for="quote-decision">Decision</label><select id="quote-decision"><option>Accepted</option><option>Declined</option></select></div>
+            <div><label for="quote-channel">Method</label><select id="quote-channel"><option>Email</option><option>Telephone</option><option>Signed document</option><option>In person</option></select></div>
+            <div><label for="quote-contact">Customer / authorised contact</label><input id="quote-contact" required maxlength="160"></div>
+            <div><label for="quote-response-date">Date of decision</label><input id="quote-response-date" type="date" required></div>
+          </div>
+          <label for="quote-response-evidence">Evidence reference / notes</label><textarea id="quote-response-evidence" required maxlength="500" rows="2"></textarea>
+          <button type="submit">Record customer decision</button>
+        </form>
+      </section>
       <div class="section-head"><h3>Saved needs and proposals</h3><button id="sales-history" class="secondary" type="button">Refresh history</button></div>
       <div id="sales-history-results" class="sales-results"></div>
     </section>
