@@ -1,5 +1,6 @@
 // Normalized, private Capitec statement exchange. Amounts are signed integer cents.
 import {z} from 'zod';
+export const nativeBankHeaders=['Nr','Account','Posting Date','Transaction Date','Description','Original Description','Parent Category','Category','Money In','Money Out','Fee','Balance'] as const;
 export const bankInputHeaders=['Bank transaction reference','Transaction date','Payment reference','Amount (R)'] as const;
 export const bankRegisterHeaders=['Bank transaction reference','Transaction date','Payment reference','Amount (R)','Daily import reference','Review state','Suggested invoice','Matched order reference','Receipt reference','Review evidence','Reviewed by','Reviewed at'] as const;
 export const bankBatchHeaders=['Import reference','Kind','Statement month','Source evidence','Imported at','Imported by','Row count','Net movement (R)','Opening balance (R)','Closing balance (R)'] as const;
@@ -19,10 +20,10 @@ export const bankReviewSchema=z.discriminatedUnion('action',[
  z.object({action:z.enum(['Non-sale credit','Operating debit','Hold']),id:z.uuid(),version:z.number().int().positive(),evidence:z.string().trim().min(3).max(250),confirmed:z.literal(true)}).strict()
 ]);
 export type BankInput={bankReference:string;bankKey:string;date:string;paymentReference:string;amountCents:number};
-export function parseBankCsv(input:string):BankInput[]{
+function scanCsv(input:string,maxColumns:number):string[][]{
  if(input.length>500000)throw Error('INVALID_STATEMENT');
  const rows:string[][]=[];let row:string[]=[],field='',quoted=false,closed=false;
- const push=()=>{row.push(field);field='';closed=false;if(row.length>4)throw Error('INVALID_STATEMENT');};
+ const push=()=>{row.push(field);field='';closed=false;if(row.length>maxColumns)throw Error('INVALID_STATEMENT');};
  const line=()=>{push();if(row.some(x=>x.trim()))rows.push(row);row=[];if(rows.length>998)throw Error('INVALID_STATEMENT');};
  const s=input.replace(/^\uFEFF/,'');
  for(let i=0;i<s.length;i++){const c=s[i];
@@ -31,6 +32,23 @@ export function parseBankCsv(input:string):BankInput[]{
  if(c==='"'&&!field&&!closed){quoted=true;continue;}if(closed||c==='"')throw Error('INVALID_STATEMENT');field+=c;
  }
  if(quoted)throw Error('INVALID_STATEMENT');if(field||row.length||closed)line();
+ return rows;
+}
+// Recognise the observed bank's exact raw layout without presuming transaction ID,
+// balance, date, money sign or fee semantics from a header-only source sample.
+export function inspectNativeBankCsv(input:string){
+ const header=input.replace(/^\uFEFF/,'').split(/\r?\n/,1)[0];
+ // Fast rejection lets the previously validated normalized exchange continue.
+ if(!header.includes('Posting Date')||!header.includes('Money In'))return null;
+ const rows=scanCsv(input,nativeBankHeaders.length);
+ if(!rows.length||rows[0].length!==nativeBankHeaders.length||!nativeBankHeaders.every((h,i)=>rows[0][i].trim()===h))return null;
+ const data=rows.slice(1);
+ if(data.some(r=>r.length!==nativeBankHeaders.length||r.some(v=>v.length>1000||v.includes('\0'))))throw Error('INVALID_NATIVE_STATEMENT');
+ const ids=data.map(r=>r[0].trim()),accounts=data.map(r=>r[1].trim());
+ return {headers:[...nativeBankHeaders],rowCount:data.length,distinctRowNumbers:new Set(ids.filter(Boolean)).size,blankRowNumbers:ids.filter(v=>!v).length,distinctAccounts:new Set(accounts.filter(Boolean)).size,blankAccounts:accounts.filter(v=>!v).length,identityConfirmed:false};
+}
+export function parseBankCsv(input:string):BankInput[]{
+ const rows=scanCsv(input,4);
  if(!rows.length||rows[0].length!==4||!bankInputHeaders.every((h,i)=>rows[0][i].trim()===h))throw Error('INVALID_STATEMENT');
  const keys=new Set<string>();return rows.slice(1).map(r=>{
  if(r.length!==4)throw Error('INVALID_STATEMENT');

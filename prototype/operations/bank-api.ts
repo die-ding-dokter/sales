@@ -3,7 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {createHash,randomUUID} from 'node:crypto';
 import {csvCell,hasRole,type Actor} from '../../shared/model.js';
 import {businessDate} from '../../shared/proposal.js';
-import {bankKey,bankRegisterHeaders,bankBatchHeaders,bankMonthlyHeaders,parseBankCsv,importSchema,bankListSchema,bankReviewSchema,monthlySchema,type BankInput} from '../../shared/bank.js';
+import {bankKey,bankRegisterHeaders,bankBatchHeaders,bankMonthlyHeaders,parseBankCsv,inspectNativeBankCsv,importSchema,bankListSchema,bankReviewSchema,monthlySchema,type BankInput} from '../../shared/bank.js';
 import {receiptInputSchema} from '../../shared/order.js';
 import type {z} from 'zod';
 type ReceiptInput=z.infer<typeof receiptInputSchema>;
@@ -58,7 +58,12 @@ export function createBankWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(fn
    must(hasRole(a,'Admin'),'FORBIDDEN',403);const tenant=a.tid;
    if(path===prefix+'import'){
     const parsed=importSchema.safeParse(payload);must(parsed.success,'INVALID_STATEMENT',400);const p=parsed.data;
-    let rows:BankInput[];try{rows=parseBankCsv(p.csv);}catch{throw new Rejected('INVALID_STATEMENT_OR_DUPLICATE_ROW',400);}
+    let rows:BankInput[];
+    try{
+     const native=inspectNativeBankCsv(p.csv);
+     if(native){must(p.kind==='Daily','NATIVE_DAILY_FILE_ONLY',400);return ok({nativePreview:native,staged:false});}
+     rows=parseBankCsv(p.csv);
+    }catch(e){if(e instanceof Rejected)throw e;throw new Rejected('INVALID_STATEMENT_OR_DUPLICATE_ROW',400);}
     must(p.month<=today().slice(0,7)&&rows.every(x=>x.date.slice(0,7)===p.month&&x.date<=today()),'INVALID_STATEMENT_DATE',400);
     must(rows.length||p.kind==='Monthly','EMPTY_DAILY_STATEMENT',400);
     const net=rows.reduce((n,r)=>n+r.amountCents,0);

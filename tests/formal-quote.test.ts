@@ -10,7 +10,7 @@ import {createCustomerApi} from '../prototype/operations/customer-api.js';
 import {catalogueHeaders} from '../shared/proposal.js';
 import {quoteSummaryHeaders,quotePrivateHeaders,quoteLockedLineHeaders} from '../shared/formal-quote.js';
 import {orderSummaryHeaders,orderRegisterHeaders,paymentLogHeaders,receiptRegisterHeaders} from '../shared/order.js';
-import {bankInputHeaders,bankRegisterHeaders,bankBatchHeaders,bankMonthlyHeaders,parseBankCsv} from '../shared/bank.js';
+import {bankInputHeaders,bankRegisterHeaders,bankBatchHeaders,bankMonthlyHeaders,parseBankCsv,nativeBankHeaders,inspectNativeBankCsv} from '../shared/bank.js';
 const csv=[catalogueHeaders.join(','),'LAP-1,HP fixture laptop,Laptop,HP,Refurbished,i5,16,256 GB,14 inch,5923,Confirm stock,2027-01-03,2026-12-28,Private fixture note','MOUSE-1,Fixture mouse,Accessories,Logitech,New,,,,,438,Available,2027-01-03,2026-12-28,'].join('\n');
 test('formal quote, order, invoice and receipt: private V7 calculations, authorisation, immutable documents, response, credit, export, replay and restart',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'ddd-quote-')),path=join(dir,'pilot.sqlite');
@@ -134,6 +134,18 @@ test('formal quote, order, invoice and receipt: private V7 calculations, authori
   const bc=(route:string,payload:unknown,session=admin.token)=>call('bank/'+route,payload,session);
   const statement=(...lines:string[])=>[bankInputHeaders.join(','),...lines].join('\n');
   const bankLines=['QA CREDIT-001,2026-12-29,'+o.invoiceReference+',1000.00','QA CREDIT-002,2026-12-29,'+o.reference+',5361.00','QA NEW CREDIT,2026-12-29,'+other.invoiceReference+',2000.00','QA OVERPAY,2026-12-29,'+other.reference+',99999.00','QA DEBIT,2026-12-29,Monthly fee,-50.00','QA UNMATCHED,2026-12-29,Unknown,500.00'];
+  // The user-supplied Capitec sample was header-only; use synthetic rows for structural checks only.
+  const nativeHeader=nativeBankHeaders.join(',');
+  assert.equal(inspectNativeBankCsv(nativeHeader)?.rowCount,0);
+  const sampleNativeCsv=nativeHeader+'\n1,QA,29/12/26,29/12/26,Fixture memo,Original memo,,,100.00,,0.00,100.00';
+  const nativeEmpty=await bc('import',{kind:'Daily',month:'2026-12',source:'fixture empty native file',csv:nativeHeader});
+  assert.equal(nativeEmpty.status,200);assert.equal(nativeEmpty.body.nativePreview.rowCount,0);assert.equal(nativeEmpty.body.staged,false);
+  const nativeRows=await bc('import',{kind:'Daily',month:'2026-12',source:'fixture native schema',csv:sampleNativeCsv});
+  assert.equal(nativeRows.status,200);assert.equal(nativeRows.body.nativePreview.rowCount,1);assert.equal(nativeRows.body.nativePreview.identityConfirmed,false);
+  assert.equal((await bc('import',{kind:'Daily',month:'2026-12',source:'fixture native schema',csv:sampleNativeCsv},two.token)).status,403);
+  assert.equal((await bc('import',{kind:'Daily',month:'2026-12',source:'fixture malformed native',csv:nativeHeader+'\n1,2'})).status,400);
+  assert.equal((await bc('list',{month:'2026-12'})).body.transactionCount,0);
+  assert.equal((await bc('list',{month:'2026-12'})).body.batches.length,0);
   const staged={kind:'Daily',month:'2026-12',source:'fixture original daily statement',csv:statement(...bankLines)};
   assert.equal((await bc('import',staged,two.token)).status,403);
   assert.equal((await bc('list',{month:'2026-12'},two.token)).status,403);

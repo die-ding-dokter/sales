@@ -89,19 +89,19 @@
     </section>
     <section id="bank-panel" class="panel" hidden>
       <h2>Head Office — bank reconciliation</h2>
-      <p class="muted">Stage daily Capitec transactions and compare with the final monthly statement. Import never clears payment. Retain the original statement privately. In Excel, save the normalized four-column sheet as CSV UTF-8. Use a stable bank transaction ID (not the customer payment reference), ISO date and signed rand amount. Do not invent IDs or import ambiguous rows.</p>
+      <p class="muted">Stage daily Capitec transactions and compare with the final monthly statement. Import never clears payment. Retain the original statement privately. Original daily Capitec CSV files are recognised for a read-only format check; posting from the raw format is disabled until transaction identity, dates, amount and fee conventions are verified. The previously validated four-column CSV remains available for controlled staging.</p>
       <form id="bank-import" autocomplete="off">
         <div class="sales-fields">
           <div><label for="bank-month">Statement month</label><input id="bank-month" type="month" required></div>
           <div><label for="bank-kind">Statement type</label><select id="bank-kind"><option>Daily</option><option>Monthly</option></select></div>
         </div>
         <label for="bank-source">Private original statement evidence reference</label><input id="bank-source" required minlength="3" maxlength="500">
-        <label for="bank-file">Normalized CSV (Bank transaction reference, Transaction date, Payment reference, Amount (R))</label><input id="bank-file" type="file" accept=".csv,text/csv" required>
+        <label for="bank-file">Original daily CSV or validated normalized CSV</label><input id="bank-file" type="file" accept=".csv,text/csv" required>
         <div id="bank-balances" class="sales-fields" hidden>
           <div><label for="bank-opening">Opening balance (R)</label><input id="bank-opening" type="number" step="0.01"></div>
           <div><label for="bank-closing">Closing balance (R)</label><input id="bank-closing" type="number" step="0.01"></div>
         </div>
-        <button type="submit">Stage statement</button>
+        <button type="submit">Inspect or stage statement</button>
       </form>
       <div class="customer-actions"><button id="bank-refresh" type="button" class="secondary">Refresh month</button><button id="bank-export" type="button" class="secondary">Export private workbook registers</button></div>
       <p id="bank-message" role="status" class="message"></p><div id="bank-exports"></div>
