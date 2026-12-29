@@ -14,12 +14,12 @@
 .proposal-preview td,.proposal-preview th{white-space:normal;padding:.65rem;text-align:left;vertical-align:top}
 @media(max-width:600px){.sales-line{grid-template-columns:1fr 70px}.proposal-preview{padding:.6rem}.proposal-preview td,.proposal-preview th{font-size:.8rem;padding:.3rem}}
 @media print{
-  body:not(.print-formal-quote):has(#proposal-preview:not([hidden]))>header{display:none!important}
-  body:not(.print-formal-quote):has(#proposal-preview:not([hidden])) main>section:not(#workspace),
-  body:not(.print-formal-quote):has(#proposal-preview:not([hidden])) #workspace>:not(#sales-workspace),
-  body:not(.print-formal-quote):has(#proposal-preview:not([hidden])) #sales-workspace>:not(#proposal-preview),
-  body:not(.print-formal-quote):has(#proposal-preview:not([hidden])) #proposal-preview .no-print{display:none!important}
-  body:not(.print-formal-quote):has(#proposal-preview:not([hidden])) main,body:not(.print-formal-quote):has(#proposal-preview:not([hidden])) #sales-workspace,body:not(.print-formal-quote):has(#proposal-preview:not([hidden])) #proposal-preview{width:100%;max-width:none;margin:0;padding:0;border:0;box-shadow:none;background:#fff;color:#000}
+  body:not(.print-formal-quote):not(.print-order):has(#proposal-preview:not([hidden]))>header{display:none!important}
+  body:not(.print-formal-quote):not(.print-order):has(#proposal-preview:not([hidden])) main>section:not(#workspace),
+  body:not(.print-formal-quote):not(.print-order):has(#proposal-preview:not([hidden])) #workspace>:not(#sales-workspace),
+  body:not(.print-formal-quote):not(.print-order):has(#proposal-preview:not([hidden])) #sales-workspace>:not(#proposal-preview),
+  body:not(.print-formal-quote):not(.print-order):has(#proposal-preview:not([hidden])) #proposal-preview .no-print{display:none!important}
+  body:not(.print-formal-quote):not(.print-order):has(#proposal-preview:not([hidden])) main,body:not(.print-formal-quote):not(.print-order):has(#proposal-preview:not([hidden])) #sales-workspace,body:not(.print-formal-quote):not(.print-order):has(#proposal-preview:not([hidden])) #proposal-preview{width:100%;max-width:none;margin:0;padding:0;border:0;box-shadow:none;background:#fff;color:#000}
   #proposal-preview tr{break-inside:avoid}
 }
 #quote-review-lines fieldset{border:1px solid #cfd8e3;border-radius:8px;margin:.8rem 0;padding:.8rem;min-width:0}
@@ -30,4 +30,12 @@
   body.print-formal-quote>header,body.print-formal-quote main>section:not(#workspace),body.print-formal-quote #workspace>:not(#sales-workspace),body.print-formal-quote #sales-workspace>:not(#quote-workflow),body.print-formal-quote #quote-workflow>:not(#formal-quote-document),body.print-formal-quote #formal-quote-document .no-print{display:none!important}
   body.print-formal-quote #quote-workflow{display:block!important;border:0;padding:0;margin:0;box-shadow:none}
   body.print-formal-quote #formal-quote-document{border:0;padding:0;margin:0;box-shadow:none}
+}
+
+.inline-check{width:auto;margin-right:6px}
+#order-stage .customer-actions button{overflow-wrap:anywhere;text-align:left}
+@media print{
+ body.print-order>header,body.print-order main>section:not(#workspace),body.print-order #workspace>:not(#sales-workspace),body.print-order #sales-workspace>:not(#quote-workflow),body.print-order #quote-workflow>:not(#order-stage),body.print-order #order-stage>:not(#order-document),body.print-order #order-document .no-print{display:none!important}
+ body.print-order #quote-workflow,body.print-order #order-stage,body.print-order #order-document{display:block!important;border:0;padding:0;margin:0;box-shadow:none;background:#fff;color:#000}
+ #order-document tr{break-inside:avoid}
 }

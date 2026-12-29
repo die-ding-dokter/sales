@@ -164,6 +164,27 @@
           <label for="quote-response-evidence">Evidence reference / notes</label><textarea id="quote-response-evidence" required maxlength="500" rows="2"></textarea>
           <button type="submit">Record customer decision</button>
         </form>
+        <section id="order-stage" class="panel" hidden>
+          <h3>Order, invoice and receipts</h3>
+          <p id="order-status" role="status"></p><p id="order-message" role="status" class="message"></p>
+          <button id="order-refresh" type="button" class="secondary">Refresh order</button>
+          <button id="order-issue" type="button" hidden>Issue order and invoice</button>
+          <button id="order-invoice" type="button" class="secondary" hidden>View invoice</button>
+          <form id="order-credit-form" hidden>
+            <h4>Head Office: verify Capitec bank credit</h4><p class="muted">Confirm against the bank statement, not a screenshot or customer proof of payment. One receipt per unique credit; no PO release in this stage.</p>
+            <div class="sales-fields">
+              <div><label for="order-bank-reference">Unique bank transaction reference</label><input id="order-bank-reference" required minlength="3" maxlength="160"></div>
+              <div><label for="order-credit-date">Bank credit date</label><input id="order-credit-date" type="date" required></div>
+              <div><label for="order-credit-amount">Cleared amount (R)</label><input id="order-credit-amount" type="number" min="0.01" step="0.01" required></div>
+              <div><label for="order-credit-evidence">Private reconciliation evidence reference</label><input id="order-credit-evidence" required minlength="3" maxlength="500"></div>
+            </div>
+            <label><input id="order-credit-confirm" type="checkbox" required class="inline-check"> Independently verified this cleared bank credit</label>
+            <button type="submit">Verify credit and issue receipt</button>
+          </form>
+          <div id="order-receipts" class="customer-actions"></div>
+          <article id="order-document" class="proposal-preview" hidden><h2>Die Ding Dokter (Pty) Ltd</h2><h3 id="order-document-title"></h3><div id="order-document-content"></div><button type="button" id="order-print" class="secondary no-print">Print / save document PDF</button></article>
+          <button id="order-export" type="button" class="secondary" hidden>Export order records to Sheets</button><div id="order-exports"></div>
+        </section>
       </section>
       <div class="section-head"><h3>Saved needs and proposals</h3><button id="sales-history" class="secondary" type="button">Refresh history</button></div>
       <div id="sales-history-results" class="sales-results"></div>

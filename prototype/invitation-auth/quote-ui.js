@@ -1,3 +1,4 @@
+import {createOrderUI} from './order-ui.js';
 const $=id=>document.getElementById(id);
 const show=(id,visible=true)=>{$(id).hidden=!visible;};
 const text=(id,value='')=>{$(id).textContent=value;};
@@ -37,10 +38,11 @@ export function renderDocument(target,d){
 }
 export function createQuoteUI({call,onSessionError}){
   let epoch=0,proposal=null,admin=false,quote=null,context=null,reviewInputs=[],preview=null,busy=false,urls=[];
+  const orderUI=createOrderUI({call,onSessionError});
   const revoke=()=>{urls.forEach(url=>URL.revokeObjectURL(url));urls=[];$('quote-export-links').replaceChildren();};
   const message=e=>{text('quote-message',errorMessages[e.code]??'Request not completed. Refresh the saved proposal before retrying.');if(e.status===401)onSessionError(e);};
   const lock=on=>{busy=on;for(const b of $('quote-workflow').querySelectorAll('button,input,select,textarea'))b.disabled=on;};
-  const clear=()=>{revoke();preview=null;context=null;reviewInputs=[];$('quote-review-lines').replaceChildren();$('formal-quote-content').replaceChildren();$('quote-calculation').replaceChildren();$('quote-request-form').reset();$('quote-decision-form').reset();$('quote-review-form').reset();for(const id of ['quote-status','quote-message','quote-delivery-status','quote-personal-commission'])text(id);for(const id of ['quote-request-form','quote-review-form','quote-review-result','formal-quote-document','quote-controls','quote-decision-form','quote-export-button','quote-send','quote-cancel'])show(id,false);};
+  const clear=()=>{orderUI.reset();revoke();preview=null;context=null;reviewInputs=[];$('quote-review-lines').replaceChildren();$('formal-quote-content').replaceChildren();$('quote-calculation').replaceChildren();$('quote-request-form').reset();$('quote-decision-form').reset();$('quote-review-form').reset();for(const id of ['quote-status','quote-message','quote-delivery-status','quote-personal-commission'])text(id);for(const id of ['quote-request-form','quote-review-form','quote-review-result','formal-quote-document','quote-controls','quote-decision-form','quote-export-button','quote-send','quote-cancel'])show(id,false);};
   function reset(){epoch++;proposal=null;quote=null;clear();show('quote-workflow',false);lock(false);}
   async function open(p,isAdmin){reset();proposal=p;admin=isAdmin;show('quote-workflow');const e=epoch;lock(true);text('quote-status','Checking formal quotation status…');try{const r=await call('quotes/for-proposal',{id:p.id});if(e!==epoch)return;render(r);}catch(err){if(e===epoch)message(err);}finally{if(e===epoch)lock(false);}}
   function render(r){
@@ -86,6 +88,7 @@ export function createQuoteUI({call,onSessionError}){
       text('quote-personal-commission','Your approved commission: '+rand(quote.myPayoutCents??0));
     }
     show('quote-decision-form',quote.status==='Issued');$('quote-response-date').value=dateNow();
+    if(quote.status==='Accepted')void orderUI.open(quote,admin);
   }
   async function refresh(e){const r=await call('quotes/for-proposal',{id:proposal.id});if(e===epoch)render(r);}
   async function run(fn){if(busy||!proposal)return;const e=epoch;lock(true);text('quote-message');try{await fn(e);}catch(err){if(e===epoch)message(err);}finally{if(e===epoch)lock(false);}}

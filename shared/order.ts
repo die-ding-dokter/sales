@@ -1,0 +1,16 @@
+// Development-only order and receipting boundary. Monetary amounts are cents.
+import {z} from 'zod';
+export const orderIdSchema=z.object({id:z.uuid()}).strict();
+export const orderIssueSchema=z.object({quoteId:z.uuid(),quoteVersion:z.number().int().positive()}).strict();
+export const receiptInputSchema=z.object({
+  id:z.uuid(),version:z.number().int().positive(),
+  bankReference:z.string().trim().min(3).max(160).regex(/^[A-Za-z0-9][A-Za-z0-9 ./_:-]*$/),
+  creditDate:z.iso.date(),amountCents:z.number().int().positive().max(100_000_000_000),
+  evidence:z.string().trim().min(3).max(500),confirmed:z.literal(true)
+}).strict();
+export const orderSummaryHeaders=['Order reference','Quote reference','Invoice reference','Customer code','Customer name','Accepted date','Invoice date','Invoice amount (R)','Verified payment (R)','Outstanding amount (R)','Payment status','Receipt count','Next step'] as const;
+// Exactly the existing V7_Order_Register inputs A:K; L:N remain native formulas.
+export const orderRegisterHeaders=['Order reference','Approved quote reference','Customer code','Associate code','Acceptance date','Invoice reference','Approved amount (R)','Accepted line count','Locked landed cost (R)','Head Office approval by','Approval lock date'] as const;
+// Exactly the existing V7_Payment_Log inputs A:H; I remains its native eligibility formula.
+export const paymentLogHeaders=['Unique Capitec transaction ref','Order reference','Bank credit date','Cleared amount (R)','Reconciliation evidence ref','Verified by (Head Office)','Verification date','Reconciliation decision'] as const;
+export const receiptRegisterHeaders=['Receipt reference','Order reference','Invoice reference','Customer code','Credit date','Receipt date','Received amount (R)','Cumulative payment (R)','Outstanding after receipt (R)','Unique Capitec transaction ref','Reconciliation evidence ref','Verified by (Head Office)'] as const;

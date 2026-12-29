@@ -9,8 +9,9 @@ import {createPersistentAuth} from '../prototype/invitation-auth/persistent-auth
 import {createCustomerApi} from '../prototype/operations/customer-api.js';
 import {catalogueHeaders} from '../shared/proposal.js';
 import {quoteSummaryHeaders,quotePrivateHeaders,quoteLockedLineHeaders} from '../shared/formal-quote.js';
+import {orderSummaryHeaders,orderRegisterHeaders,paymentLogHeaders,receiptRegisterHeaders} from '../shared/order.js';
 const csv=[catalogueHeaders.join(','),'LAP-1,HP fixture laptop,Laptop,HP,Refurbished,i5,16,256 GB,14 inch,5923,Confirm stock,2027-01-03,2026-12-28,Private fixture note','MOUSE-1,Fixture mouse,Accessories,Logitech,New,,,,,438,Available,2027-01-03,2026-12-28,'].join('\n');
-test('formal quote: private V7 calculations, authorised immutable issue, response, export, replay and restart',async t=>{
+test('formal quote, order, invoice and receipt: private V7 calculations, authorisation, immutable documents, response, credit, export, replay and restart',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'ddd-quote-')),path=join(dir,'pilot.sqlite');
   let now=Date.parse('2026-12-29T10:00:00Z');
   const identities=Object.fromEntries(['admin','one','two'].map(n=>[n,{email:n+'.fixture@gmail.com',subject:'fixture-'+n,emailVerified:true}]));
@@ -87,6 +88,49 @@ test('formal quote: private V7 calculations, authorised immutable issue, respons
   assert.equal((await qcall('decision',{...man,id:qi.id,version:qi.version,decisionDate:'2026-12-28'},two.token)).status,409);
   const accepted=await qcall('decision',{...man,id:qi.id,version:qi.version},two.token);assert.equal(accepted.status,200);assert.equal(accepted.body.quote.nextStep,'Await invoice and verified payment');
   const ho=(await qcall('for-proposal',{id:p2.id})).body.quote;assert.equal(ho.ownerId,one.actor.id);assert.equal(ho.responseEvidence.recordedBy,two.actor.id);
+  // Order, invoice and receipt stages use the same actually accepted quote fixtures.
+  const oc=(route:string,payload:unknown,session=admin.token)=>call('orders/'+route,payload,session);
+  assert.equal((await call('orders/for-quote',{id:q.id})).status,401);
+  assert.equal((await oc('issue',{quoteId:ai.id,quoteVersion:ai.version})).status,409);
+  assert.equal((await oc('issue',{quoteId:qi.id,quoteVersion:accepted.body.quote.version},two.token)).status,403);
+  assert.equal((await oc('issue',{quoteId:qi.id,quoteVersion:qi.version})).status,409);
+  assert.equal((await oc('issue',{quoteId:qi.id,quoteVersion:accepted.body.quote.version,totalCents:1})).status,400);
+  db.exec("CREATE TRIGGER order_rollback BEFORE INSERT ON ops_order_events WHEN NEW.action='order-invoice-issued' BEGIN SELECT RAISE(ABORT,'fixture'); END;");
+  assert.equal((await oc('issue',{quoteId:qi.id,quoteVersion:accepted.body.quote.version})).status,500);
+  assert.equal((await oc('for-quote',{id:qi.id})).body.order,null);
+  db.exec('DROP TRIGGER order_rollback');
+  const made=await oc('issue',{quoteId:qi.id,quoteVersion:accepted.body.quote.version});assert.equal(made.status,201,JSON.stringify(made.body));
+  const o=made.body.order;assert.equal(o.ownerId,one.actor.id);assert.equal(o.invoice.totalCents,636100);assert.equal(o.paymentStatus,'Unpaid');assert.equal(o.purchaseReleased,false);
+  assert.equal((await oc('issue',{quoteId:qi.id,quoteVersion:accepted.body.quote.version})).body.order.id,o.id);
+  const safe=(await oc('get',{id:o.id},two.token)).body.order;assert.equal(safe.ownerId,undefined);assert.equal(safe.privateReceipts,undefined);
+  assert.doesNotMatch(JSON.stringify(safe),/PRIVATE-LAP|fixture stock|landedCents|commissionPoolCents|approvalEvidence/);
+  const payment={id:o.id,version:o.version,bankReference:'QA CREDIT-001',creditDate:'2026-12-29',amountCents:100000,evidence:'fixture statement row 1',confirmed:true};
+  assert.equal((await oc('verify-credit',payment,two.token)).status,403);
+  assert.equal((await oc('verify-credit',{...payment,confirmed:false})).status,400);
+  assert.equal((await oc('verify-credit',{...payment,creditDate:'2026-12-28'})).status,409);
+  assert.equal((await oc('verify-credit',{...payment,amountCents:636101})).status,409);
+  db.exec("CREATE TRIGGER receipt_rollback BEFORE INSERT ON ops_order_events WHEN NEW.action='bank-credit-verified-receipt-issued' BEGIN SELECT RAISE(ABORT,'fixture'); END;");
+  assert.equal((await oc('verify-credit',payment)).status,500);
+  assert.equal((await oc('get',{id:o.id})).body.order.verifiedCents,0);
+  db.exec('DROP TRIGGER receipt_rollback');
+  const partial=await oc('verify-credit',payment);assert.equal(partial.status,201,JSON.stringify(partial.body));
+  assert.equal(partial.body.order.paymentStatus,'Partially paid');assert.equal(partial.body.receipt.outstandingCents,536100);
+  assert.equal((await oc('verify-credit',{...payment,bankReference:'qa  credit-001'})).body.receipt.reference,partial.body.receipt.reference);
+  assert.equal((await oc('verify-credit',{...payment,amountCents:100001})).status,409);
+  const customerAccepted=(await qcall('for-proposal',{id:p.id})).body.quote;
+  const other=(await oc('issue',{quoteId:q.id,quoteVersion:customerAccepted.version})).body.order;
+  assert.equal((await oc('verify-credit',{...payment,id:other.id,version:other.version})).status,409);
+  assert.equal((await oc('verify-credit',{...payment,bankReference:'QA CREDIT-002',amountCents:536100})).status,409); // stale version
+  const paid=await oc('verify-credit',{...payment,version:partial.body.order.version,bankReference:'QA CREDIT-002',amountCents:536100,evidence:'fixture statement row 2'});
+  assert.equal(paid.status,201);assert.equal(paid.body.order.paymentStatus,'Cleared');assert.equal(paid.body.order.purchaseReleased,false);
+  const paidSafe=(await oc('get',{id:o.id},two.token)).body.order;
+  assert.equal(paidSafe.receipts.length,2);assert.equal(paidSafe.outstandingCents,0);assert.doesNotMatch(JSON.stringify(paidSafe),/QA CREDIT|fixture statement|verifiedBy/);
+  assert.equal((await oc('export',{id:o.id},two.token)).status,403);
+  const oex=await oc('export',{id:o.id});assert.equal(oex.status,200);
+  for(const [value,headers] of [[oex.body.summaryCsv,orderSummaryHeaders],[oex.body.orderInputsCsv,orderRegisterHeaders],[oex.body.paymentInputsCsv,paymentLogHeaders],[oex.body.receiptCsv,receiptRegisterHeaders]] as const)assert.equal(value.split('\r\n')[0],headers.map(h=>'"'+h+'"').join(','));
+  assert.doesNotMatch(oex.body.summaryCsv,/QA CREDIT|fixture statement|PRIVATE-LAP/);assert.match(oex.body.receiptCsv,/fixture statement row 2/);
+  const oldReceipt=paidSafe.receipts[0];assert.equal(oldReceipt.outstandingCents,536100);
+  ops.close();ops=makeOps();assert.deepEqual((await oc('get',{id:o.id},two.token)).body.order,paidSafe);
   const ex=await qcall('export',{id:q.id});assert.equal(ex.status,200);
   for(const [value,headers] of [[ex.body.summaryCsv,quoteSummaryHeaders],[ex.body.registerCsv,quotePrivateHeaders],[ex.body.linesCsv,quoteLockedLineHeaders]] as const)assert.equal(value.split('\r\n')[0],headers.map(h=>'"'+h+'"').join(','));
   assert.doesNotMatch(ex.body.summaryCsv,/PRIVATE-LAP|fixture stock|fixture verified|customer@example/);assert.match(ex.body.linesCsv,/PRIVATE-LAP/);

@@ -10,6 +10,7 @@ const frontend = new Map([
   ['/auth-ui.css', ['text/css', 'auth-ui.css']],
   ['/sales-ui.js', ['text/javascript', 'sales-ui.js']],
   ['/quote-ui.js', ['text/javascript','quote-ui.js']],
+  ['/order-ui.js', ['text/javascript','order-ui.js']],
   ['/quote-response', ['text/html','quote-response.html']],
   ['/quote-response.js', ['text/javascript','quote-response.js']],
   ['/confirm', ['text/html','customer-confirm.html']],
