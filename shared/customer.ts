@@ -26,7 +26,7 @@ export type Customer = CustomerInput & {
 };
 export function canSeeCustomer(actor: Actor, customer: Customer): boolean {
   return actor.tid === customer.tenantId &&
-    (actor.oid === customer.ownerId || hasRole(actor, 'Manager', 'Admin'));
+    hasRole(actor, 'SalesRep', 'Manager', 'Admin');
 }
 export function createCustomer(input: unknown, actor: Actor, id: string, now = new Date().toISOString()): Customer {
   if (!hasRole(actor, 'SalesRep', 'Manager', 'Admin')) throw new DomainError(403, 'Sales access is required.');

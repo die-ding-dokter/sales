@@ -16,13 +16,14 @@ test('customer creation validates contact and assigns ownership', () => {
   assert.throws(() => createCustomer({ ...input, ownerId: other.oid }, rep, 'c2'));
   assert.throws(() => createCustomer(input, { ...rep, roles: ['Finance'] }, 'c2'));
 });
-test('customer lookup respects ownership and tenant isolation', () => {
+test('customer lookup allows shared sales access and tenant isolation', () => {
   const c = createCustomer(input, rep, 'c1');
-  assert.equal(canSeeCustomer(other, c), false);
+  assert.equal(canSeeCustomer(other, c), true);
   assert.equal(canSeeCustomer(foreign, c), false);
+  assert.equal(canSeeCustomer({...other,roles:['Finance']},c),false);
   assert.equal(lookupCustomers([c], rep, 'FICTIONAL').length, 1);
   assert.equal(lookupCustomers([c], manager, 'sample@example.com').length, 1);
-  assert.equal(lookupCustomers([c], other, 'fictional').length, 0);
+  assert.equal(lookupCustomers([c], other, 'fictional').length, 1);
   assert.equal(lookupCustomers([c], foreign, 'fictional').length, 0);
   assert.equal(lookupCustomers([c], rep, ' ').length, 0);
 });

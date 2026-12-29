@@ -101,11 +101,12 @@ export function createCustomerApi({auth, path, clock=Date.now}: {
         return {status:201,body:{customer:view(row,admin)}};
       }
       if (pathname === routePrefix+'/search') {
+        if (!hasRole(actor,'SalesRep','Manager','Admin')) throw new DomainError(403,'Sales access is required.');
         const q=normal(querySchema.parse(payload).query);
         const rows=db.prepare(`SELECT * FROM ops_customers WHERE tenant_id=?
-          AND (?=1 OR owner_id=?) AND (lower(code)=? OR lower(id)=?
+          AND (lower(code)=? OR lower(id)=?
           OR instr(name_search,?)>0 OR instr(email_search,?)>0 OR instr(phone_search,?)>0)
-          ORDER BY name_search,id LIMIT 51`).all(actor.tid,admin?1:0,actor.oid,q,q,q,q,q) as unknown as Row[];
+          ORDER BY name_search,id LIMIT 51`).all(actor.tid,q,q,q,q,q) as unknown as Row[];
         const visible=rows.filter(r=>canSeeCustomer(actor,toCustomer(r)));
         return {status:200,body:{customers:visible.slice(0,50).map(r=>view(r,admin)),more:visible.length>50}};
       }

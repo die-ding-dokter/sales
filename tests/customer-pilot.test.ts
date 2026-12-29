@@ -81,8 +81,10 @@ test('real invitation sessions protect persistent customer HTTP routes and audit
   const own=await call(prefix+'/search',{query:c.code.toLowerCase()},one.cookie);
   assert.equal(own.status,200);
   assert.equal(own.body.customers[0].id,c.id);
-  assert.deepEqual((await call(prefix+'/search',{query:c.code},two.cookie)).body.customers,[]);
-  assert.deepEqual((await call(prefix+'/search',{query:'Fixture Customer'},two.cookie)).body.customers,[]);
+  assert.equal((await call(prefix+'/search',{query:c.code},two.cookie)).body.customers[0].id,c.id);
+  const shared=await call(prefix+'/search',{query:'Fixture Customer'},two.cookie);
+  assert.equal(shared.body.customers[0].id,c.id);
+  assert.equal('ownerId' in shared.body.customers[0],false);
   const ho=await call(prefix+'/search',{query:'Fixture Customer'},admin.cookie);
   assert.equal(ho.body.customers[0].ownerId,one.actor.id);
   assert.equal((await call(prefix+'/audit',{},one.cookie)).status,403);

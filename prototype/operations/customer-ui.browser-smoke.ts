@@ -11,7 +11,7 @@ import { createPersistentAuth } from '../invitation-auth/persistent-auth.mjs';
 import { createDevAuthServer } from '../invitation-auth/dev-auth-http.mjs';
 import { createCustomerApi } from './customer-api.js';
 
-test('customer browser: search-first registration, selection, ownership, session loss and sign-out',{timeout:60000},async t=>{
+test('customer browser: search-first registration, selection, shared access, session loss and sign-out',{timeout:60000},async t=>{
   const dir=mkdtempSync(join(tmpdir(),'ddd-customer-ui-')),path=join(dir,'fixture.sqlite');
   const identities={
     admin:{email:'admin.fixture@gmail.com',subject:'fixture-admin',emailVerified:true},
@@ -68,7 +68,8 @@ test('customer browser: search-first registration, selection, ownership, session
   assert.equal(await first.page.locator('#selected-name').innerText(),'Fixture Customer <script>');
   assert.equal(await first.page.locator('#customer-selected script').count(),0);
   await search(second.page,code);
-  await second.page.getByText('No matching customer in your accessible records.').waitFor();
+  await second.page.locator('.customer-result').click();
+  assert.equal(await second.page.locator('#selected-code').innerText(),code);
   await search(head.page,code);
   await head.page.locator('.customer-result').click();
   assert.equal(await head.page.locator('#selected-code').innerText(),code);
