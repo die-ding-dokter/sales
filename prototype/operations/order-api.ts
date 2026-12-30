@@ -3,6 +3,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID} from 'node:crypto';
 import {ZodError,type z} from 'zod';
+import {allocationState,allocationPlanSchema,allocationInputSchema,allocationPlanHeaders,allocationLedgerHeaders,AllocationRuleError,type AllocationLine,type PaymentAllocation} from '../../shared/payment-allocation.js';
 import {createBankWorkflow} from './bank-api.js';
 import {csvCell,hasRole,type Actor} from '../../shared/model.js';
 import {businessDate} from '../../shared/proposal.js';
@@ -38,6 +39,8 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
       reference TEXT NOT NULL UNIQUE,bank_reference TEXT NOT NULL,bank_key TEXT NOT NULL,credit_date TEXT NOT NULL,receipt_date TEXT NOT NULL,
       amount_cents INTEGER NOT NULL CHECK(amount_cents>0),cumulative_cents INTEGER NOT NULL,outstanding_cents INTEGER NOT NULL CHECK(outstanding_cents>=0),
       evidence TEXT NOT NULL,verified_by TEXT NOT NULL REFERENCES users(id),created_at TEXT NOT NULL,UNIQUE(tenant_id,bank_key));
+    CREATE TABLE IF NOT EXISTS ops_invoice_plans(order_id TEXT PRIMARY KEY REFERENCES ops_orders(id),tenant_id TEXT NOT NULL,lines_json TEXT NOT NULL,approved_by TEXT NOT NULL REFERENCES users(id),evidence TEXT NOT NULL,approved_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS ops_receipt_allocations(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,order_id TEXT NOT NULL REFERENCES ops_orders(id),request_id TEXT NOT NULL,reference TEXT NOT NULL UNIQUE,receipt_reference TEXT NOT NULL REFERENCES ops_receipts(reference),line_reference TEXT NOT NULL,amount_cents INTEGER NOT NULL CHECK(amount_cents>0),actor_id TEXT NOT NULL REFERENCES users(id),evidence TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(tenant_id,request_id));
     CREATE TABLE IF NOT EXISTS ops_order_events(sequence INTEGER PRIMARY KEY,tenant_id TEXT NOT NULL,order_id TEXT NOT NULL REFERENCES ops_orders(id),
       actor_id TEXT NOT NULL REFERENCES users(id),action TEXT NOT NULL,receipt_id TEXT REFERENCES ops_receipts(id),at TEXT NOT NULL);
   `);
@@ -53,13 +56,86 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
     return paymentGate({reference:o.reference,invoiceReference:o.invoice_reference,approvedCents:s.invoice.totalCents,acceptedDate:o.accepted_date,approvedBy:o.created_by,lockedLineCount:s.lockedLineRefs.length,lockedLandedCents:s.lockedLandedCents},p);
   }
   function safeReceipt(o:OrderRow,r:ReceiptRow){return {reference:r.reference,orderReference:o.reference,invoiceReference:o.invoice_reference,customerCode:parse(o).invoice.customerCode,customerName:parse(o).invoice.customerName,creditDate:r.credit_date,receiptDate:r.receipt_date,amountCents:r.amount_cents,cumulativeCents:r.cumulative_cents,outstandingCents:r.outstanding_cents};}
+  type Candidate=AllocationLine & {standardCents:number;minimumCents:number};
+  type Plan={lines_json:string;approved_by:string;evidence:string;approved_at:string};
+  type Entry={id:string;reference:string;receipt_reference:string;line_reference:string;amount_cents:number;actor_id:string;evidence:string;created_at:string;order_id:string};
+  function candidates(o:OrderRow):Candidate[]{
+    const s=parse(o),q=quote(o.quote_id,o.tenant_id);
+    must(q.snapshot_json&&q.status==='Accepted','QUOTE_SNAPSHOT_INVALID');
+    const k=(JSON.parse(q.snapshot_json) as Lock).quote;
+    must(k.totalCents===s.invoice.totalCents&&k.lines.length===s.invoice.lines.length,'QUOTE_SNAPSHOT_INVALID');
+    const result:Candidate[]=s.invoice.lines.map(l=>{
+      const source=k.lines.find(x=>q.reference+'-L'+x.lineNumber===l.lineReference);
+      must(source&&source.quantity===l.quantity&&source.lineCents===l.lineCents&&source.salesCode===l.salesCode&&['New laptop','Refurbished laptop','Desktop/other system','Hardware/accessory'].includes(source.privateReview.productClass),'QUOTE_SNAPSHOT_INVALID');
+      const minimumCents=source.quantity*source.privateReview.landedCents;
+      must(Number.isSafeInteger(minimumCents)&&minimumCents>0&&minimumCents<=l.lineCents,'QUOTE_SNAPSHOT_INVALID');
+      return {lineReference:l.lineReference,component:'Hardware',description:l.description,standardCents:l.lineCents,minimumCents,netCents:l.lineCents};
+    });
+    if(s.invoice.deliveryChargeCents>0)result.push({lineReference:o.invoice_reference+'-D',component:'Delivery',description:'Delivery',standardCents:s.invoice.deliveryChargeCents,minimumCents:s.invoice.deliveryChargeCents,netCents:s.invoice.deliveryChargeCents});
+    return result;
+  }
+  const plan=(o:OrderRow)=>db.prepare('SELECT * FROM ops_invoice_plans WHERE tenant_id=? AND order_id=?').get(o.tenant_id,o.id) as Plan|undefined;
+  const entries=(o:OrderRow)=>db.prepare('SELECT * FROM ops_receipt_allocations WHERE tenant_id=? AND order_id=? ORDER BY rowid').all(o.tenant_id,o.id) as Entry[];
+  const asAllocation=(r:Entry):PaymentAllocation=>({reference:r.reference,receiptReference:r.receipt_reference,lineReference:r.line_reference,amountCents:r.amount_cents});
+  function reconciled(o:OrderRow,r:ReceiptRow){
+    const item=db.prepare('SELECT state,receipt_reference,order_reference,amount_cents,credit_date FROM ops_bank_items WHERE tenant_id=? AND bank_key=?').get(o.tenant_id,r.bank_key);
+    return !item||(item.state==='Matched'&&item.receipt_reference===r.reference&&item.order_reference===o.reference&&item.amount_cents===r.amount_cents&&item.credit_date===r.credit_date);
+  }
+  function allocationView(o:OrderRow){
+    const approved=plan(o),rs=receipts(o),cs=candidates(o),ledger=entries(o);
+    const verified=rs.map(r=>({reference:r.reference,amountCents:r.amount_cents,reconciled:reconciled(o,r)}));
+    const state=approved?allocationState(parse(o).invoice.totalCents,JSON.parse(approved.lines_json),verified,ledger.map(asAllocation)):null;
+    const bankReviewRequired=verified.some(r=>!r.reconciled);
+    return {candidates:cs,approved:!!approved,planApproval:approved?{actor:approved.approved_by,evidence:approved.evidence,at:approved.approved_at}:null,
+      lines:state?.lines??[],receipts:verified.map(r=>({...r,unallocatedCents:state?.receipts.find(x=>x.reference===r.reference)?.unallocatedCents??r.amountCents})),
+      ledger:ledger.map(r=>({...asAllocation(r),actor:r.actor_id,evidence:r.evidence,at:r.created_at})),bankReviewRequired,
+      eligibleHardwareLineReferences:bankReviewRequired?[]:state?.eligibleHardwareLineReferences??[],purchaseReleased:false};
+  }
+  function approvePlan(a:Actor,p:z.infer<typeof allocationPlanSchema>){
+    const o=order(p.id,a.tid);must(o.version===p.version,'STALE_ORDER');must(!plan(o),'ALLOCATION_PLAN_LOCKED');
+    const cs=candidates(o);must(p.lines.length===cs.length&&new Set(p.lines.map(l=>l.lineReference)).size===cs.length,'ALLOCATION_LINE_MISMATCH');
+    const lines=cs.map(c=>{const x=p.lines.find(l=>l.lineReference===c.lineReference);must(x&&x.netCents>=c.minimumCents&&x.netCents<=c.standardCents,'ALLOCATION_NET_REVIEW_REQUIRED');
+      return {lineReference:c.lineReference,component:c.component,description:c.description,netCents:x.netCents};});
+    allocationState(parse(o).invoice.totalCents,lines,[],[]);
+    db.prepare('INSERT INTO ops_invoice_plans VALUES(?,?,?,?,?,?)').run(o.id,o.tenant_id,JSON.stringify(lines),a.oid,p.evidence,now());
+    db.prepare('UPDATE ops_orders SET version=version+1 WHERE id=? AND tenant_id=?').run(o.id,o.tenant_id);event(o,a,'invoice-allocation-plan-approved');
+    return ok({order:view(order(o.id,o.tenant_id),a)},201);
+  }
+  function allocate(a:Actor,p:z.infer<typeof allocationInputSchema>){
+    const o=order(p.id,a.tid),prior=db.prepare('SELECT * FROM ops_receipt_allocations WHERE tenant_id=? AND request_id=?').get(a.tid,p.requestId) as Entry|undefined;
+    if(prior){must(prior.order_id===o.id&&prior.receipt_reference===p.receiptReference&&prior.line_reference===p.lineReference&&prior.amount_cents===p.amountCents&&prior.evidence===p.evidence&&prior.actor_id===a.oid,'ALLOCATION_REQUEST_CONFLICT');return ok({order:view(o,a),allocationReference:prior.reference});}
+    must(o.version===p.version,'STALE_ORDER');
+    const approved=plan(o);must(approved,'ALLOCATION_PLAN_REQUIRED');
+    const rs=receipts(o),r=rs.find(x=>x.reference===p.receiptReference);
+    must(r,'INVALID_ALLOCATION_TARGET');must(reconciled(o,r),'BANK_REVIEW_REQUIRED');
+    const id=randomUUID(),reference=ref('ALLOC',id),next={reference,receiptReference:p.receiptReference,lineReference:p.lineReference,amountCents:p.amountCents};
+    allocationState(parse(o).invoice.totalCents,JSON.parse(approved.lines_json),rs.map(x=>({reference:x.reference,amountCents:x.amount_cents})),[...entries(o).map(asAllocation),next]);
+    db.prepare('INSERT INTO ops_receipt_allocations VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(id,a.tid,o.id,p.requestId,reference,p.receiptReference,p.lineReference,p.amountCents,a.oid,p.evidence,now());
+    db.prepare('UPDATE ops_orders SET version=version+1 WHERE id=? AND tenant_id=?').run(o.id,o.tenant_id);event(o,a,'receipt-allocated-to-invoice-line',r.id);
+    return ok({order:view(order(o.id,o.tenant_id),a),allocationReference:reference},201);
+  }
+  // A private read-only consolidation review; never produces or releases a supplier PO.
+  function supplierPreview(tenant:string){
+    const groups=new Map<string,Array<{orderReference:string;invoiceReference:string;lineReference:string;supplierSku:string;quantity:number;lockedUnitCostCents:number}>>();
+    const orders=db.prepare('SELECT o.* FROM ops_orders o JOIN ops_invoice_plans p ON p.order_id=o.id AND p.tenant_id=o.tenant_id WHERE o.tenant_id=? ORDER BY o.reference').all(tenant) as OrderRow[];
+    for(const o of orders){
+      const eligible=allocationView(o).eligibleHardwareLineReferences;
+      if(!eligible.length)continue;
+      const q=quote(o.quote_id,tenant),k=(JSON.parse(q.snapshot_json!) as Lock).quote;
+      for(const l of k.lines){const lineReference=q.reference+'-L'+l.lineNumber;if(!eligible.includes(lineReference))continue;
+        const r=l.privateReview;must(r.supplierCode&&r.supplierSku&&r.internalSku===r.supplierCode+'-'+r.supplierSku,'SUPPLIER_REVIEW_REQUIRED');
+        const group=groups.get(r.supplierCode)??[];group.push({orderReference:o.reference,invoiceReference:o.invoice_reference,lineReference,supplierSku:r.supplierSku,quantity:l.quantity,lockedUnitCostCents:r.costCents});groups.set(r.supplierCode,group);
+      }
+    }
+    return [...groups].sort(([a],[b])=>a.localeCompare(b)).map(([supplierCode,lines])=>({supplierCode,lines,goodsSubtotalCents:lines.reduce((sum,l)=>sum+l.quantity*l.lockedUnitCostCents,0),status:'Review only — supplier, stock and cost confirmation required',purchaseReleased:false}));
+  }
   function view(o:OrderRow,a:Actor){
     const s=parse(o),rs=receipts(o),p=amounts(o,rs);
     return {id:o.id,reference:o.reference,invoiceReference:o.invoice_reference,invoiceDate:o.issue_date,acceptedDate:o.accepted_date,version:o.version,invoice:s.invoice,
       verifiedCents:p.clearedCents,outstandingCents:p.outstandingCents,paymentStatus:p.cleared?'Cleared':p.clearedCents?'Partially paid':'Unpaid',
       nextStep:p.cleared?'Await separate Head Office reconciliation and purchasing review':'Await verified bank credit',
       purchaseReleased:false,receipts:rs.map(r=>safeReceipt(o,r)),
-      ...(hasRole(a,'Admin')?{ownerId:o.owner_id,createdBy:o.created_by,quoteApprovedBy:s.quoteApprovedBy,lockedLandedCents:s.lockedLandedCents,lockedLineRefs:s.lockedLineRefs,privateReceipts:rs.map(r=>({reference:r.reference,bankReference:r.bank_reference,evidence:r.evidence,verifiedBy:r.verified_by}))}:{})};
+      ...(hasRole(a,'Admin')?{ownerId:o.owner_id,createdBy:o.created_by,quoteApprovedBy:s.quoteApprovedBy,lockedLandedCents:s.lockedLandedCents,lockedLineRefs:s.lockedLineRefs,allocation:allocationView(o),privateReceipts:rs.map(r=>({reference:r.reference,bankReference:r.bank_reference,evidence:r.evidence,verifiedBy:r.verified_by}))}:{})};
   }
   function issuedSnapshot(q:QuoteRow):Snapshot{
     must(q.status==='Accepted'&&q.snapshot_json&&q.response_json&&q.approved_by,'ACCEPTED_QUOTE_REQUIRED');
@@ -110,6 +186,9 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
         must(admin,'FORBIDDEN',403);const p=receiptInputSchema.parse(payload);
         return write(()=>{must(!bank.hasStaged(tenant,bankKey(p.bankReference)),'BANK_REVIEW_REQUIRED');return verifyCredit(a,p);});
       }
+      if(path===prefix+'approve-allocation-plan'){must(admin,'FORBIDDEN',403);const p=allocationPlanSchema.parse(payload);return write(()=>approvePlan(a,p));}
+      if(path===prefix+'allocate'){must(admin,'FORBIDDEN',403);const p=allocationInputSchema.parse(payload);return write(()=>allocate(a,p));}
+      if(path===prefix+'supplier-preview'){must(admin,'FORBIDDEN',403);must(payload&&typeof payload==='object'&&!Array.isArray(payload)&&Object.keys(payload).length===0,'INVALID_ORDER_REQUEST',400);return ok({groups:supplierPreview(tenant)});}
       if(path===prefix+'export'){
         must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);
         return write(()=>{const o=order(id,tenant),s=parse(o),rs=receipts(o),v=view(o,a);
@@ -117,12 +196,15 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
           const register=[o.reference,s.invoice.quoteReference,s.invoice.customerCode,o.owner_id,o.accepted_date,o.invoice_reference,rand(s.invoice.totalCents),s.lockedLineRefs.length,rand(s.lockedLandedCents),o.created_by,o.issue_date];
           const payments=rs.map(r=>[r.bank_key,o.reference,r.credit_date,rand(r.amount_cents),r.evidence,r.verified_by,r.receipt_date,'Confirmed']);
           const receiptRows=rs.map(r=>[r.reference,o.reference,o.invoice_reference,s.invoice.customerCode,r.credit_date,r.receipt_date,rand(r.amount_cents),rand(r.cumulative_cents),rand(r.outstanding_cents),r.bank_key,r.evidence,r.verified_by]);
+          const av=allocationView(o);
+          const lineRows=av.lines.map(l=>[o.reference,o.invoice_reference,l.lineReference,l.component,rand(av.candidates.find(c=>c.lineReference===l.lineReference)!.standardCents),rand(l.netCents),rand(l.allocatedCents),rand(l.outstandingCents),l.covered?'Covered':'Outstanding',av.eligibleHardwareLineReferences.includes(l.lineReference)?'Eligible for review':'Hold',av.planApproval!.actor,av.planApproval!.evidence,av.planApproval!.at]);
+          const allocationRows=av.ledger.map(l=>[l.reference,o.reference,o.invoice_reference,l.receiptReference,l.lineReference,rand(l.amountCents),l.actor,l.at,l.evidence]);
           event(o,a,'order-exported');
-          return ok({summaryCsv:csv([orderSummaryHeaders,summary]),orderInputsCsv:csv([orderRegisterHeaders,register]),paymentInputsCsv:csv([paymentLogHeaders,...payments]),receiptCsv:csv([receiptRegisterHeaders,...receiptRows])});
+          return ok({summaryCsv:csv([orderSummaryHeaders,summary]),orderInputsCsv:csv([orderRegisterHeaders,register]),paymentInputsCsv:csv([paymentLogHeaders,...payments]),receiptCsv:csv([receiptRegisterHeaders,...receiptRows]),allocationPlanCsv:csv([allocationPlanHeaders,...lineRows]),allocationLedgerCsv:csv([allocationLedgerHeaders,...allocationRows])});
         });
       }
       return ok({error:'NOT_FOUND'},404);
-    }catch(e){if(e instanceof Rejected)return ok({error:e.code},e.status);if(e instanceof ZodError)return ok({error:'INVALID_ORDER_REQUEST'},400);throw e;}
+    }catch(e){if(e instanceof Rejected)return ok({error:e.code},e.status);if(e instanceof AllocationRuleError)return ok({error:e.message},409);if(e instanceof ZodError)return ok({error:'INVALID_ORDER_REQUEST'},400);throw e;}
   }
   return {handle};
 }

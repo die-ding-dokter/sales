@@ -123,6 +123,22 @@ test('browser: request, review, issue, print and accept a formal quotation',{tim
   await credit.getByLabel('Retained review evidence / reason').fill('Fixture receipt and statement matched');
   await credit.getByRole('button',{name:'Confirm review'}).click();
   await credit.getByText(/Matched/).waitFor();
+  await ap.locator('#order-refresh').click();
+  await ap.locator('#allocation-plan-form').waitFor();
+  await ap.locator('#allocation-plan-evidence').fill('Fixture net line approval');
+  await ap.locator('#allocation-plan-form button[type=submit]').click();
+  await ap.locator('#allocation-credit-form').waitFor();
+  assert.equal(await p.locator('#order-allocation').isVisible(),false);
+  for(const amount of ['5923','438']){
+    await ap.locator('#allocation-amount').fill(amount);await ap.locator('#allocation-evidence').fill('Fixture line coverage');
+    await ap.locator('#allocation-credit-form button[type=submit]').click();
+    await ap.waitForFunction(()=>!document.getElementById('allocation-credit-form').querySelector('button').disabled);
+  }
+  await ap.getByText('2 hardware line(s) eligible for purchasing review. No supplier order released.',{exact:true}).waitFor();
+  await ap.locator('#allocation-suppliers').click();
+  await ap.locator('#allocation-supplier-results').getByText(/Private review only/).waitFor();
+  await ap.locator('#order-export').click();await ap.getByRole('link',{name:'Download V7_Payment_Allocations.csv'}).waitFor();
+
   const debit=ap.locator('#bank-list article').filter({hasText:'QA-DEBIT-1'});
   await debit.getByLabel('Review decision').selectOption('Operating debit');
   await debit.getByLabel('Retained review evidence / reason').fill('Fixture fee reviewed');

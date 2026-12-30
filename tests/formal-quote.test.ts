@@ -9,6 +9,7 @@ import {createPersistentAuth} from '../prototype/invitation-auth/persistent-auth
 import {createCustomerApi} from '../prototype/operations/customer-api.js';
 import {catalogueHeaders} from '../shared/proposal.js';
 import {quoteSummaryHeaders,quotePrivateHeaders,quoteLockedLineHeaders} from '../shared/formal-quote.js';
+import {allocationPlanHeaders,allocationLedgerHeaders} from '../shared/payment-allocation.js';
 import {orderSummaryHeaders,orderRegisterHeaders,paymentLogHeaders,receiptRegisterHeaders} from '../shared/order.js';
 import {bankInputHeaders,bankRegisterHeaders,bankBatchHeaders,bankMonthlyHeaders,parseBankCsv,nativeBankHeaders,inspectNativeBankCsv} from '../shared/bank.js';
 const csv=[catalogueHeaders.join(','),'LAP-1,HP fixture laptop,Laptop,HP,Refurbished,i5,16,256 GB,14 inch,5923,Confirm stock,2027-01-03,2026-12-28,Private fixture note','MOUSE-1,Fixture mouse,Accessories,Logitech,New,,,,,438,Available,2027-01-03,2026-12-28,'].join('\n');
@@ -196,6 +197,43 @@ test('formal quote, order, invoice and receipt: private V7 calculations, authori
   assert.equal(balanced.body.report.status,'Balanced for review');assert.equal(balanced.body.report.balanceDifferenceCents,0);
   const oldReceipt=paidSafe.receipts[0];assert.equal(oldReceipt.outstandingCents,536100);
   ops.close();ops=makeOps();assert.deepEqual((await oc('get',{id:o.id},two.token)).body.order,paidSafe);
+  // No payment or receipt is modified by allocating it. Discounts must reconcile per locked line.
+  const initial=(await oc('get',{id:o.id})).body.order;
+  const av=initial.allocation;assert.equal(av.approved,false);assert.deepEqual(av.eligibleHardwareLineReferences,[]);
+  assert.equal((await oc('supplier-preview',{},two.token)).status,403);
+  const planInput={id:o.id,version:initial.version,lines:av.candidates.map((l:any)=>({lineReference:l.lineReference,netCents:l.standardCents})),evidence:'fixture approved net lines'};
+  // Explicitly distribute any existing discount without breaching locked landed min.
+  let remaining=planInput.lines.reduce((n:number,l:any)=>n+l.netCents,0)-initial.invoice.totalCents;
+  for(const l of planInput.lines){const c=av.candidates.find((x:any)=>x.lineReference===l.lineReference);const reduction=Math.min(remaining,l.netCents-c.minimumCents);l.netCents-=reduction;remaining-=reduction;}
+  assert.equal(remaining,0);
+  assert.equal((await oc('approve-allocation-plan',planInput,two.token)).status,403);
+  assert.equal((await oc('approve-allocation-plan',{...planInput,version:initial.version-1})).status,409);
+  assert.equal((await oc('approve-allocation-plan',{...planInput,lines:planInput.lines.map((l:any,i:number)=>({...l,netCents:l.netCents+(i===0?1:0)}))})).status,409);
+  const approvedPlan=await oc('approve-allocation-plan',planInput);assert.equal(approvedPlan.status,201,JSON.stringify(approvedPlan.body));assert.equal(approvedPlan.body.order.allocation.approved,true);
+  assert.equal((await oc('approve-allocation-plan',{...planInput,version:approvedPlan.body.order.version})).status,409);
+  const line=approvedPlan.body.order.allocation.lines[0],credit=approvedPlan.body.order.allocation.receipts[0];
+  const alloc={id:o.id,version:approvedPlan.body.order.version,requestId:randomUUID(),receiptReference:credit.reference,lineReference:line.lineReference,amountCents:Math.min(credit.amountCents,line.netCents),evidence:'fixture explicit allocation'};
+  assert.equal((await oc('allocate',alloc,two.token)).status,403);
+  assert.equal((await oc('allocate',{...alloc,amountCents:credit.amountCents+1})).status,409);
+  assert.equal((await oc('allocate',{...alloc,receiptReference:other.id})).status,409);
+  db.exec("CREATE TRIGGER alloc_rollback BEFORE INSERT ON ops_order_events WHEN NEW.action='receipt-allocated-to-invoice-line' BEGIN SELECT RAISE(ABORT,'fixture'); END;");
+  assert.equal((await oc('allocate',alloc)).status,500);
+  db.exec('DROP TRIGGER alloc_rollback');
+  assert.equal((await oc('get',{id:o.id})).body.order.allocation.ledger.length,0);
+  const al=await oc('allocate',alloc);assert.equal(al.status,201,JSON.stringify(al.body));assert.equal(al.body.order.allocation.ledger.length,1);
+  assert.equal((await oc('allocate',alloc)).body.allocationReference,al.body.allocationReference);
+  assert.equal((await oc('allocate',{...alloc,amountCents:1})).status,409);
+  assert.deepEqual((await oc('get',{id:o.id},two.token)).body.order.receipts,paidSafe.receipts);
+  assert.equal((await oc('get',{id:o.id},two.token)).body.order.allocation,undefined);
+  let current=al.body.order;
+  for(const l of current.allocation.lines){
+    for(const r of current.allocation.receipts){const target=current.allocation.lines.find((x:any)=>x.lineReference===l.lineReference),receipt=current.allocation.receipts.find((x:any)=>x.reference===r.reference);const amountCents=Math.min(target.outstandingCents,receipt.unallocatedCents);if(!amountCents)continue;
+      const update=await oc('allocate',{...alloc,version:current.version,requestId:randomUUID(),lineReference:target.lineReference,receiptReference:receipt.reference,amountCents});assert.equal(update.status,201,JSON.stringify(update.body));current=update.body.order;}
+  }
+  assert.equal(current.allocation.eligibleHardwareLineReferences.length,current.allocation.lines.filter((l:any)=>l.component==='Hardware').length);
+  const groups=(await oc('supplier-preview',{})).body.groups;assert.ok(groups.length>0);assert.ok(groups.every((g:any)=>!g.purchaseReleased));assert.equal(groups.flatMap((g:any)=>g.lines).length,current.allocation.eligibleHardwareLineReferences.length);
+  const aex=await oc('export',{id:o.id});for(const [value,headers] of [[aex.body.allocationPlanCsv,allocationPlanHeaders],[aex.body.allocationLedgerCsv,allocationLedgerHeaders]] as const)assert.equal(value.split('\r\n')[0],headers.map(h=>'"'+h+'"').join(','));
+  ops.close();ops=makeOps();assert.deepEqual((await oc('get',{id:o.id})).body.order.allocation,current.allocation);
   const ex=await qcall('export',{id:q.id});assert.equal(ex.status,200);
   for(const [value,headers] of [[ex.body.summaryCsv,quoteSummaryHeaders],[ex.body.registerCsv,quotePrivateHeaders],[ex.body.linesCsv,quoteLockedLineHeaders]] as const)assert.equal(value.split('\r\n')[0],headers.map(h=>'"'+h+'"').join(','));
   assert.doesNotMatch(ex.body.summaryCsv,/PRIVATE-LAP|fixture stock|fixture verified|customer@example/);assert.match(ex.body.linesCsv,/PRIVATE-LAP/);

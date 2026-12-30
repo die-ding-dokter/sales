@@ -204,6 +204,28 @@
             <button type="submit">Verify credit and issue receipt</button>
           </form>
           <div id="order-receipts" class="customer-actions"></div>
+          <section id="order-allocation" class="panel" hidden>
+            <h4>Head Office: allocate verified payment</h4>
+            <p id="allocation-status" role="status"></p>
+            <div id="allocation-lines"></div>
+            <form id="allocation-plan-form" hidden>
+              <p class="muted">Assign the locked invoice total to its lines. Any approved discounts must be assigned explicitly; amounts may not go below landed cost. Approval locks the plan.</p>
+              <div id="allocation-plan-lines"></div>
+              <label for="allocation-plan-evidence">Approval evidence reference</label><input id="allocation-plan-evidence" required minlength="3" maxlength="500">
+              <button type="submit">Lock invoice allocation plan</button>
+            </form>
+            <form id="allocation-credit-form" hidden>
+              <div class="sales-fields">
+                <div><label for="allocation-receipt">Verified receipt</label><select id="allocation-receipt" required></select></div>
+                <div><label for="allocation-line">Invoice line</label><select id="allocation-line" required></select></div>
+                <div><label for="allocation-amount">Allocate (R)</label><input id="allocation-amount" type="number" min="0.01" step="0.01" required></div>
+                <div><label for="allocation-evidence">Private allocation evidence</label><input id="allocation-evidence" required minlength="3" maxlength="500"></div>
+              </div>
+              <button type="submit">Allocate verified credit</button>
+            </form>
+            <button type="button" id="allocation-suppliers" class="secondary">Review paid hardware by supplier</button>
+            <div id="allocation-supplier-results"></div>
+          </section>
           <article id="order-document" class="proposal-preview" hidden><h2>Die Ding Dokter (Pty) Ltd</h2><h3 id="order-document-title"></h3><div id="order-document-content"></div><button type="button" id="order-print" class="secondary no-print">Print / save document PDF</button></article>
           <button id="order-export" type="button" class="secondary" hidden>Export order records to Sheets</button><div id="order-exports"></div>
         </section>
