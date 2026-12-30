@@ -9,7 +9,7 @@ import {createPersistentAuth} from '../prototype/invitation-auth/persistent-auth
 import {createCustomerApi} from '../prototype/operations/customer-api.js';
 import {catalogueHeaders} from '../shared/proposal.js';
 import {quoteSummaryHeaders,quotePrivateHeaders,quoteLockedLineHeaders} from '../shared/formal-quote.js';
-import {allocationPlanHeaders,allocationLedgerHeaders} from '../shared/payment-allocation.js';
+import {allocationPlanHeaders,allocationLedgerHeaders,supplierDraftHeaders} from '../shared/payment-allocation.js';
 import {orderSummaryHeaders,orderRegisterHeaders,paymentLogHeaders,receiptRegisterHeaders} from '../shared/order.js';
 import {bankInputHeaders,bankRegisterHeaders,bankBatchHeaders,bankMonthlyHeaders,parseBankCsv,nativeBankHeaders,inspectNativeBankCsv} from '../shared/bank.js';
 const csv=[catalogueHeaders.join(','),'LAP-1,HP fixture laptop,Laptop,HP,Refurbished,i5,16,256 GB,14 inch,5923,Confirm stock,2027-01-03,2026-12-28,Private fixture note','MOUSE-1,Fixture mouse,Accessories,Logitech,New,,,,,438,Available,2027-01-03,2026-12-28,'].join('\n');
@@ -231,7 +231,36 @@ test('formal quote, order, invoice and receipt: private V7 calculations, authori
       const update=await oc('allocate',{...alloc,version:current.version,requestId:randomUUID(),lineReference:target.lineReference,receiptReference:receipt.reference,amountCents});assert.equal(update.status,201,JSON.stringify(update.body));current=update.body.order;}
   }
   assert.equal(current.allocation.eligibleHardwareLineReferences.length,current.allocation.lines.filter((l:any)=>l.component==='Hardware').length);
-  const groups=(await oc('supplier-preview',{})).body.groups;assert.ok(groups.length>0);assert.ok(groups.every((g:any)=>!g.purchaseReleased));assert.equal(groups.flatMap((g:any)=>g.lines).length,current.allocation.eligibleHardwareLineReferences.length);
+  // A second, part-paid order can contribute a completely covered hardware line to the same supplier draft.
+  const second=(await oc('get',{id:other.id})).body.order;
+  const secondPlan=second.allocation.candidates.map((l:any)=>({lineReference:l.lineReference,netCents:l.standardCents}));
+  let reduction=secondPlan.reduce((sum:number,l:any)=>sum+l.netCents,0)-second.invoice.totalCents;
+  for(const l of secondPlan){const c=second.allocation.candidates.find((x:any)=>x.lineReference===l.lineReference);const discount=Math.min(reduction,l.netCents-c.minimumCents);l.netCents-=discount;reduction-=discount;}
+  assert.equal(reduction,0);
+  const plannedSecond=await oc('approve-allocation-plan',{id:second.id,version:second.version,lines:secondPlan,evidence:'fixture second order plan'});assert.equal(plannedSecond.status,201,JSON.stringify(plannedSecond.body));
+  const so=plannedSecond.body.order,small=so.allocation.lines.find((l:any)=>l.component==='Hardware'&&l.netCents<=so.allocation.receipts[0].unallocatedCents);assert.ok(small);
+  const secondAllocated=await oc('allocate',{id:so.id,version:so.version,requestId:randomUUID(),receiptReference:so.allocation.receipts[0].reference,lineReference:small.lineReference,amountCents:small.netCents,evidence:'fixture second order paid accessory'});assert.equal(secondAllocated.status,201,JSON.stringify(secondAllocated.body));assert.equal(secondAllocated.body.order.paymentStatus,'Partially paid');
+  const groups=(await oc('supplier-preview',{})).body.groups;assert.ok(groups.length>0);assert.ok(groups.every((g:any)=>!g.purchaseReleased));assert.equal(groups.flatMap((g:any)=>g.lines).length,current.allocation.eligibleHardwareLineReferences.length+1);
+  const group=groups.find((g:any)=>new Set(g.lines.map((l:any)=>l.orderReference)).size===2);assert.ok(group);const draftInput={requestId:randomUUID(),supplierCode:group.supplierCode,lineReferences:group.lines.map((l:any)=>l.lineReference),supplierEvidence:'fixture verified active supplier'};
+  assert.equal((await oc('supplier-draft',draftInput,two.token)).status,403);
+  const foreignLine=groups.find((g:any)=>g.supplierCode!==group.supplierCode).lines[0].lineReference;
+  assert.equal((await oc('supplier-draft',{...draftInput,lineReferences:[...draftInput.lineReferences,foreignLine]})).status,409);
+  assert.equal((await oc('supplier-draft',{...draftInput,lineReferences:['nonexistent-line']})).status,409);
+  assert.equal((await oc('supplier-draft',{...draftInput,lineReferences:[group.lines[0].lineReference,group.lines[0].lineReference]})).status,409);
+  db.exec("CREATE TRIGGER draft_rollback BEFORE INSERT ON ops_order_events WHEN NEW.action='supplier-draft-line-reserved' BEGIN SELECT RAISE(ABORT,'fixture'); END;");
+  assert.equal((await oc('supplier-draft',draftInput)).status,500);db.exec('DROP TRIGGER draft_rollback');
+  const drafted=await oc('supplier-draft',draftInput);assert.equal(drafted.status,201,JSON.stringify(drafted.body));const draft=drafted.body.draft;assert.equal(draft.purchaseReleased,false);
+  assert.equal((await oc('supplier-draft',draftInput)).body.draft.reference,draft.reference);
+  assert.equal((await oc('supplier-draft',{...draftInput,requestId:randomUUID()})).status,409);
+  const confirmInput={id:draft.id,evidence:'fixture supplier confirmation',lines:draft.lines.map((l:any)=>({lineReference:l.lineReference,quantity:l.quantity,unitCostCents:l.unitCostCents}))};
+  assert.equal((await oc('supplier-confirm',confirmInput,two.token)).status,403);
+  assert.equal((await oc('supplier-confirm',{...confirmInput,lines:confirmInput.lines.map((l:any,i:number)=>({...l,quantity:l.quantity+(i===0?1:0)}))})).status,409);
+  assert.equal((await oc('supplier-confirm',{...confirmInput,lines:confirmInput.lines.map((l:any,i:number)=>({...l,unitCostCents:l.unitCostCents+(i===0?1:0)}))})).status,409);
+  const confirmedDraft=await oc('supplier-confirm',confirmInput);assert.equal(confirmedDraft.status,200,JSON.stringify(confirmedDraft.body));assert.equal(confirmedDraft.body.draft.status,'Supplier confirmed — release held');assert.equal(confirmedDraft.body.draft.purchaseReleased,false);
+  assert.equal((await oc('supplier-confirm',confirmInput)).status,409);
+  const dx=await oc('supplier-draft-export',{id:draft.id});assert.equal(dx.body.draftCsv.split('\r\n')[0],supplierDraftHeaders.map(h=>'"'+h+'"').join(','));
+  assert.equal((await oc('supplier-draft-export',{id:draft.id},two.token)).status,403);
+  ops.close();ops=makeOps();assert.equal((await oc('supplier-preview',{})).body.drafts.find((x:any)=>x.id===draft.id).status,'Supplier confirmed — release held');
   const aex=await oc('export',{id:o.id});for(const [value,headers] of [[aex.body.allocationPlanCsv,allocationPlanHeaders],[aex.body.allocationLedgerCsv,allocationLedgerHeaders]] as const)assert.equal(value.split('\r\n')[0],headers.map(h=>'"'+h+'"').join(','));
   ops.close();ops=makeOps();assert.deepEqual((await oc('get',{id:o.id})).body.order.allocation,current.allocation);
   const ex=await qcall('export',{id:q.id});assert.equal(ex.status,200);

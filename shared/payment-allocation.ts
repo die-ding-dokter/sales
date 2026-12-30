@@ -34,3 +34,5 @@ export function allocationState(invoiceTotalCents:number,lines:readonly Allocati
 }
 export const allocationPlanHeaders=['Order reference','Invoice reference','Line reference','Component','Locked standard (R)','Approved net amount (R)','Allocated (R)','Outstanding (R)','Payment covered','Purchasing review','Plan approved by','Plan evidence','Plan approved at'] as const;
 export const allocationLedgerHeaders=['Allocation reference','Order reference','Invoice reference','Receipt reference','Line reference','Allocated amount (R)','Allocated by','Allocated at','Allocation evidence'] as const;
+
+export const supplierDraftHeaders=['Draft reference','Supplier code','Order reference','Invoice reference','Line reference','Original supplier SKU','Quantity','Locked unit cost (R)','Goods line cost (R)','Draft status','Supplier active evidence','Created by','Created at','Supplier confirmation evidence','Confirmed by','Confirmed at'] as const;

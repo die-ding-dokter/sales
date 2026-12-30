@@ -137,6 +137,18 @@ test('browser: request, review, issue, print and accept a formal quotation',{tim
   await ap.getByText('2 hardware line(s) eligible for purchasing review. No supplier order released.',{exact:true}).waitFor();
   await ap.locator('#allocation-suppliers').click();
   await ap.locator('#allocation-supplier-results').getByText(/Private review only/).waitFor();
+  await ap.getByLabel('Active supplier registry evidence').fill('Fixture active supplier');
+  await ap.getByRole('button',{name:'Save selected lines as supplier draft'}).click();
+  await ap.getByText(/Draft — awaiting supplier confirmation/).waitFor();
+  const draftPanel=ap.locator('#allocation-supplier-results section').filter({hasText:'Draft — awaiting supplier confirmation'});
+  const qty=draftPanel.getByLabel('Confirmed quantity');
+  const cost=draftPanel.getByLabel('Confirmed unit cost (R)');
+  for(let i=0;i<2;i++){await qty.nth(i).fill('1');const line=await draftPanel.locator('p').nth(i+1).textContent();await cost.nth(i).fill(line.includes('FIXTURE-PRIVATE-0')?'5000':'200');}
+  await draftPanel.getByLabel('Supplier quote / stock confirmation evidence').fill('Fixture supplier stock and cost');
+  await draftPanel.getByRole('button',{name:'Record supplier confirmation'}).click();
+  await ap.getByText(/Supplier confirmed — release held/).waitFor();
+  await ap.getByRole('button',{name:'Export private draft CSV'}).click();
+  await ap.getByRole('link',{name:'Download V7_Supplier_PO_Drafts.csv'}).waitFor();
   await ap.locator('#order-export').click();await ap.getByRole('link',{name:'Download V7_Payment_Allocations.csv'}).waitFor();
 
   const debit=ap.locator('#bank-list article').filter({hasText:'QA-DEBIT-1'});
