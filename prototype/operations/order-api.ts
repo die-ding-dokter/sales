@@ -1,3 +1,4 @@
+import {evaluateSupplierLines} from './supplier-lines.js';
 // Private, isolated development workflow. Acceptance never equals payment.
 // One immutable order/invoice per accepted quote; one receipt per unique bank credit.
 import {DatabaseSync} from 'node:sqlite';
@@ -136,11 +137,53 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
   const dispatchedCount=(o:OrderRow)=>(db.prepare('SELECT COUNT(*) AS n FROM ops_supplier_draft_lines l JOIN ops_supplier_po_dispatches x ON l.draft_id=x.draft_id AND l.tenant_id=x.tenant_id WHERE l.tenant_id=? AND l.order_id=?').get(o.tenant_id,o.id) as {n:number}).n;
   type DraftLine={order_id:string;order_reference:string;invoice_reference:string;line_reference:string;supplier_sku:string;quantity:number;unit_cost_cents:number};
   const draftLines=(tenant:string,id:string)=>db.prepare('SELECT * FROM ops_supplier_draft_lines WHERE tenant_id=? AND draft_id=? ORDER BY line_reference').all(tenant,id) as DraftLine[];
+  db.exec(`CREATE TABLE IF NOT EXISTS ops_supplier_checks(
+    id TEXT PRIMARY KEY, tenant TEXT NOT NULL, draft TEXT NOT NULL REFERENCES ops_supplier_drafts(id),
+    version INTEGER NOT NULL, body TEXT NOT NULL, actor TEXT NOT NULL, recorded TEXT NOT NULL,
+    UNIQUE(draft,version))`);
+  const history=(tenant:string,id:string)=>db.prepare('SELECT * FROM ops_supplier_checks WHERE tenant=? AND draft=? ORDER BY version').all(tenant,id)
+    .map(x=>({...JSON.parse(String(x.body)),id:x.id,actor:x.actor,recorded:x.recorded}));
+  const requiredText=z.string().trim().min(1).max(250);
+  const checkSchema=z.object({id:z.uuid(),version:z.number().int().nonnegative(),
+    action:z.discriminatedUnion('kind',[
+      z.object({kind:z.literal('submitted'),evidence:requiredText}).strict(),
+      z.object({kind:z.literal('review'),document:z.enum(['Quote','Invoice']),reference:requiredText,quoteEvidence:requiredText,availability:requiredText,
+        freight:z.number().int().nonnegative().max(100000000),rows:z.array(z.object({line:requiredText,qty:z.number().int().nonnegative(),cents:z.number().int().positive(),
+          quote:z.boolean(),sku:z.boolean(),price:z.boolean(),stock:z.boolean(),approved:z.boolean()}).strict()).min(1)}).strict(),
+      z.object({kind:z.literal('paid'),batch:z.uuid(),proof:requiredText,amount:z.number().int().positive()}).strict()
+    ])}).strict();
+  function recordCheck(a:Actor,p:z.infer<typeof checkSchema>){
+    const d=getDraft(a.tid,p.id),lines=draftLines(a.tid,p.id),past=history(a.tid,p.id),x=p.action;
+    must(!releaseRow(a.tid,p.id)&&!db.prepare('SELECT 1 FROM ops_supplier_draft_reviews WHERE draft_id=?').get(p.id),'ALREADY_REVIEWED');
+    must(p.version===past.length&&((x.kind==='submitted')===(past.length===0)),'REFRESH_REQUIRED');
+    const eligible=new Set<string>(),used:Record<string,number>=Object.create(null);
+    for(const l of lines)if(allocationView(order(l.order_id,a.tid)).eligibleHardwareLineReferences.includes(l.line_reference))eligible.add(l.line_reference);
+    const last=past.at(-1);
+    const payable=last?.kind==='review'&&last.total>0;
+    must((x.kind==='paid')===!!payable,'PAYMENT_STATE');
+    let body:unknown=x;
+    if(x.kind==='submitted')must(eligible.size===lines.length,'PAYMENT_REVIEW_REQUIRED');
+    if(x.kind==='review'){
+      for(const row of past)for(const i of row.items??[])used[i.line]=(used[i.line]??0)+i.units;
+      const result=evaluateSupplierLines(lines,x.rows,used,eligible);
+      must(result&&x.rows.length===lines.filter(l=>l.quantity>(used[l.line_reference]??0)).length,'CHECK_SUPPLIER_LINES');
+      must(result.goods>0||!x.freight,'NO_GOODS');
+      must(Number.isSafeInteger(result.goods+x.freight),'INVALID_TOTAL');
+      body={...x,...result,total:result.goods+x.freight};
+    }
+    if(x.kind==='paid'){
+      must(last.id===x.batch&&last.total===x.amount&&last.items.every((i:any)=>!i.units||eligible.has(i.line)),'PAYMENT_REVIEW_REQUIRED');
+      must(!db.prepare("SELECT 1 FROM ops_supplier_checks WHERE tenant=? AND json_extract(body,'$.kind')='paid' AND lower(json_extract(body,'$.proof'))=lower(?)").get(a.tid,x.proof),'DUPLICATE_PROOF');
+    }
+    db.prepare('INSERT INTO ops_supplier_checks VALUES(?,?,?,?,?,?,?)').run(randomUUID(),a.tid,p.id,p.version,JSON.stringify(body),a.oid,now());
+    for(const l of lines)event(order(l.order_id,a.tid),a,'supplier-'+x.kind);
+    return ok({saved:true});
+  }
   function draftView(tenant:string,d:Draft){
     const lines=draftLines(tenant,d.id),review=db.prepare('SELECT confirmed_by,confirmed_at,evidence FROM ops_supplier_draft_reviews WHERE tenant_id=? AND draft_id=?').get(tenant,d.id);
     const release=releaseRow(tenant,d.id),document=documentRow(tenant,d.id),dispatch=dispatchRow(tenant,d.id);
     const held=lines.some(l=>!allocationView(order(l.order_id,tenant)).eligibleHardwareLineReferences.includes(l.line_reference));
-    return {id:d.id,reference:d.reference,supplierCode:d.supplier_code,supplierEvidence:d.supplier_evidence,createdBy:d.created_by,createdAt:d.created_at,lines:lines.map(l=>({orderReference:l.order_reference,invoiceReference:l.invoice_reference,lineReference:l.line_reference,supplierSku:l.supplier_sku,quantity:l.quantity,unitCostCents:l.unit_cost_cents})),goodsSubtotalCents:lines.reduce((n,l)=>n+l.quantity*l.unit_cost_cents,0),status:release?(held?(dispatch?'Dispatched — payment review required':'Authorised — payment review required'):dispatch?'Dispatched (manual evidence)':document?'PO document prepared — not dispatched':'Purchase order authorised — not dispatched'):held?'Payment review required':review?'Supplier confirmed — release held':'Draft — awaiting supplier confirmation',supplierConfirmation:review??null,release:release??null,document:document?{digest:document.digest,supplierEmail:readDocument(document).supplierEmail,preparedAt:document.prepared_at}:null,dispatch:dispatch?{date:dispatch.dispatch_date,channel:dispatch.channel,recordedAt:dispatch.recorded_at}:null,paymentReviewRequired:held,purchaseReleased:!!release};
+    return {checks:history(tenant,d.id),id:d.id,reference:d.reference,supplierCode:d.supplier_code,supplierEvidence:d.supplier_evidence,createdBy:d.created_by,createdAt:d.created_at,lines:lines.map(l=>({orderReference:l.order_reference,invoiceReference:l.invoice_reference,lineReference:l.line_reference,supplierSku:l.supplier_sku,quantity:l.quantity,unitCostCents:l.unit_cost_cents})),goodsSubtotalCents:lines.reduce((n,l)=>n+l.quantity*l.unit_cost_cents,0),status:release?(held?(dispatch?'Dispatched — payment review required':'Authorised — payment review required'):dispatch?'Dispatched (manual evidence)':document?'PO document prepared — not dispatched':'Purchase order authorised — not dispatched'):held?'Payment review required':review?'Supplier confirmed — release held':'Draft — awaiting supplier confirmation',supplierConfirmation:review??null,release:release??null,document:document?{digest:document.digest,supplierEmail:readDocument(document).supplierEmail,preparedAt:document.prepared_at}:null,dispatch:dispatch?{date:dispatch.dispatch_date,channel:dispatch.channel,recordedAt:dispatch.recorded_at}:null,paymentReviewRequired:held,purchaseReleased:!!release};
   }
   function getDraft(tenant:string,id:string){const d=db.prepare('SELECT * FROM ops_supplier_drafts WHERE tenant_id=? AND id=?').get(tenant,id) as Draft|undefined;must(d,'NOT_FOUND',404);return d;}
   function createSupplierDraft(a:Actor,p:z.infer<typeof draftSchema>){
@@ -156,6 +199,7 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
     return ok({draft:draftView(a.tid,getDraft(a.tid,id))},201);
   }
   function confirmSupplierDraft(a:Actor,p:z.infer<typeof confirmSchema>){
+    must(!history(a.tid,p.id).length,'ITEM_REVIEW_ACTIVE');
     const d=getDraft(a.tid,p.id),lines=draftLines(a.tid,d.id);
     must(!db.prepare('SELECT 1 FROM ops_supplier_draft_reviews WHERE tenant_id=? AND draft_id=?').get(a.tid,d.id),'SUPPLIER_CONFIRMATION_LOCKED');
     must(lines.length===p.lines.length&&new Set(p.lines.map(l=>l.lineReference)).size===lines.length,'SUPPLIER_LINE_MISMATCH');
@@ -317,6 +361,7 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
       if(path===prefix+'approve-allocation-plan'){must(admin,'FORBIDDEN',403);const p=allocationPlanSchema.parse(payload);return write(()=>approvePlan(a,p));}
       if(path===prefix+'allocate'){must(admin,'FORBIDDEN',403);const p=allocationInputSchema.parse(payload);return write(()=>allocate(a,p));}
       if(path===prefix+'supplier-draft'){must(admin,'FORBIDDEN',403);const p=draftSchema.parse(payload);return write(()=>createSupplierDraft(a,p));}
+      if(path===prefix+'supplier-check'){must(admin,'FORBIDDEN',403);const p=checkSchema.parse(payload);return write(()=>recordCheck(a,p));}
       if(path===prefix+'supplier-confirm'){must(admin,'FORBIDDEN',403);const p=confirmSchema.parse(payload);return write(()=>confirmSupplierDraft(a,p));}
       if(path===prefix+'supplier-release'){must(admin,'FORBIDDEN',403);const p=purchaseReleaseSchema.parse(payload);return write(()=>releaseSupplierDraft(a,p));}
       if(path===prefix+'supplier-document-prepare'){must(admin,'FORBIDDEN',403);const p=purchaseDocumentSchema.parse(payload);return write(()=>prepareSupplierDocument(a,p));}

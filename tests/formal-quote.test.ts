@@ -253,6 +253,13 @@ test('formal quote, order, invoice and receipt: private V7 calculations, authori
   const drafted=await oc('supplier-draft',draftInput);assert.equal(drafted.status,201,JSON.stringify(drafted.body));const draft=drafted.body.draft;assert.equal(draft.purchaseReleased,false);
   assert.equal((await oc('supplier-draft',draftInput)).body.draft.reference,draft.reference);
   assert.equal((await oc('supplier-draft',{...draftInput,requestId:randomUUID()})).status,409);
+  const submission={id:draft.id,version:0,action:{kind:'submitted',evidence:'Fixture cart submission'}};
+  assert.equal((await oc('supplier-check',submission,two.token)).status,403);
+  assert.equal((await oc('supplier-check',{...submission,version:1})).status,409);
+  db.exec("CREATE TRIGGER check_rollback AFTER INSERT ON ops_supplier_checks BEGIN SELECT RAISE(ABORT,'fixture rollback'); END;");
+  assert.equal((await oc('supplier-check',submission)).status,500);
+  db.exec('DROP TRIGGER check_rollback');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ops_supplier_checks').get()?.n,0);
   const releaseInput={id:draft.id,requestId:randomUUID(),expectedGoodsSubtotalCents:draft.goodsSubtotalCents,supplierFreightCents:9900,activeSupplierEvidence:'fixture supplier active today',releaseEvidence:'fixture final stock price and authority',freightFundingEvidence:'fixture pooled reserve funding reviewed',confirmed:true};
   assert.equal((await oc('supplier-release',releaseInput,two.token)).status,403);
   assert.equal((await oc('supplier-release',releaseInput)).status,409);

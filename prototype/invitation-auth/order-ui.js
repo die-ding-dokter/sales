@@ -76,6 +76,64 @@ export function createOrderUI({call,onSessionError}){
       button.onclick=()=>{const lineReferences=checks.filter(([c])=>c.checked).map(([,l])=>l.lineReference);if(!lineReferences.length||!evidence.field.reportValidity()||!confirm('Reserve selected paid lines in one private supplier draft?'))return;const payload={supplierCode:g.supplierCode,lineReferences,supplierEvidence:evidence.field.value};const key=JSON.stringify(payload);if(pending?.key!==key)pending={key,id:crypto.randomUUID()};run(async e=>{await call('orders/supplier-draft',{...payload,requestId:pending.id});if(e===epoch)await showSuppliers(e);});};
       panel.append(evidence.wrapper,button);out.append(panel);}
     for(const d of r.drafts){const panel=el('section');panel.className='panel';panel.append(el('h4',d.reference+' · '+d.supplierCode),el('p',d.status+' · '+money(d.goodsSubtotalCents)));
+      const past=d.checks||[],last=past.at(-1);
+      const saveCheck=action=>run(async epochId=>{
+        await call('orders/supplier-check',{id:d.id,version:past.length,action});
+        if(epochId===epoch)await showSuppliers(epochId);
+      });
+      const act=(title,fn)=>{const button=el('button',title);button.type='button';button.onclick=fn;panel.append(button);};
+      const amount=f=>Math.round(Number(f.field.value)*100);
+      if(!d.supplierConfirmation&&!d.release&&!past.length&&!d.paymentReviewRequired){
+        const sent=input('Submission evidence (email or cart reference)');
+        panel.append(el('h4','Item-level payment review'),sent.wrapper);
+        act('Record PO submitted',()=>{if(sent.field.reportValidity())saveCheck({kind:'submitted',evidence:sent.field.value});});
+        panel.append(el('h4','Legacy full-order confirmation only'));
+      }
+      if(past.length){
+        const used=new Map();
+        for(const entry of past){
+          for(const row of entry.items||[])used.set(row.line,(used.get(row.line)||0)+row.units);
+          if(entry.kind==='paid')panel.append(el('p','Paid · '+money(entry.amount)+' · '+entry.proof));
+          if(entry.kind==='review')panel.append(el('p',entry.document+' '+entry.reference+' · '+money(entry.total)));
+        }
+        if(last.kind==='review'&&last.total){
+          panel.append(el('h4',d.paymentReviewRequired?'Payment held for review':'Payment required · '+money(last.total)),
+            el('p',d.supplierCode+' · '+last.document+' reference: '+last.reference+' · Freight '+money(last.freight)));
+          for(const row of last.items)panel.append(el('p',row.line+' · '+row.status+' · Approved '+row.units+' · Outstanding '+row.backorder));
+          if(!d.paymentReviewRequired){
+            act('Copy payment reference',async()=>{try{await navigator.clipboard.writeText(last.reference);}catch{set('order-message','Select the displayed reference to copy it.');}});
+            const proof=input('Unique bank payment reference'),paid=input('Amount actually paid (R)','number');
+            paid.field.step='.01';paid.field.min='.01';panel.append(proof.wrapper,paid.wrapper);
+            act('Record completed bank payment',()=>{if(proof.field.reportValidity()&&paid.field.reportValidity()&&confirm('Record payment already made? No funds will be sent.'))saveCheck({kind:'paid',batch:last.id,amount:amount(paid),proof:proof.field.value});});
+          }
+        }else{
+          const open=d.lines.filter(l=>l.quantity>(used.get(l.lineReference)||0));
+          if(!open.length)panel.append(el('p','All units paid'));
+          else{
+            const type=el('select');for(const t of ['Quote','Invoice'])type.append(new Option(t,t));
+            type.setAttribute('aria-label','Reference type');
+            const ref=input('Supplier payment reference'),quote=input('Quotation evidence'),stock=input('Availability evidence'),charge=input('Freight for this payment (R)');
+            charge.field.type='number';charge.field.step='.01';charge.field.min='0';
+            panel.append(type,ref.wrapper,quote.wrapper,stock.wrapper,charge.wrapper);
+            const inputs=[ref,quote,stock,charge];
+            const rows=open.map(l=>{
+              const left=l.quantity-(used.get(l.lineReference)||0);
+              panel.append(el('h4',l.supplierSku+' · '+l.lineReference+' · '+(past.length>1?'Back order':'Ordered')+' × '+left+' · Catalogue '+money(l.unitCostCents)));
+              const qty=input('Available units','number'),cost=input('Quoted unit price (R)','number');
+              qty.field.min='0';qty.field.max=String(left);cost.field.min='.01';cost.field.step='.01';inputs.push(qty,cost);
+              panel.append(qty.wrapper,cost.wrapper);
+              const checks=['Quotation received','SKU matches','Price matches','Stock checked','Approve available units'].map(t=>{const f=input(t,'checkbox');f.field.required=false;panel.append(f.wrapper);return f.field;});
+              return ()=>{const [quote,sku,price,stock,approved]=checks.map(f=>f.checked);return {line:l.lineReference,qty:Number(qty.field.value),cents:amount(cost),quote,sku,price,stock,approved};};
+            });
+            act('Save checks and notify Head Office',()=>{
+              if(!inputs.every(f=>f.field.reportValidity()))return;
+              const data=rows.map(f=>f()),freight=amount(charge),total=data.reduce((n,x)=>n+(x.approved?x.qty*x.cents:0),freight);
+              if(confirm('Save approved items for '+money(total)+' including freight? No payment will be sent.'))saveCheck({kind:'review',document:type.value,reference:ref.field.value,quoteEvidence:quote.field.value,availability:stock.field.value,freight,rows:data});
+            });
+          }
+        }
+        out.append(panel);continue;
+      }
       const fields=[];for(const l of d.lines){panel.append(el('p',l.supplierSku+' × '+l.quantity+' at '+money(l.unitCostCents)+' · '+l.orderReference));if(!d.supplierConfirmation){const qty=input('Confirmed quantity','number'),cost=input('Confirmed unit cost (R)','number');qty.field.min='1';qty.field.step='1';cost.field.min='.01';cost.field.step='.01';fields.push({l,qty:qty.field,cost:cost.field});panel.append(qty.wrapper,cost.wrapper);}}
       if(!d.supplierConfirmation){const evidence=input('Supplier quote / stock confirmation evidence');evidence.field.minLength=3;evidence.field.maxLength=500;const button=el('button','Record supplier confirmation');button.type='button';button.onclick=()=>{if(!evidence.field.reportValidity()||fields.some(f=>!f.qty.reportValidity()||!f.cost.reportValidity())||!confirm('Confirm these supplier quantities and prices against retained evidence? Any difference requires review.'))return;run(async e=>{await call('orders/supplier-confirm',{id:d.id,evidence:evidence.field.value,lines:fields.map(f=>({lineReference:f.l.lineReference,quantity:Number(f.qty.value),unitCostCents:Math.round(Number(f.cost.value)*100)}))});if(e===epoch)await showSuppliers(e);});};panel.append(evidence.wrapper,button);}
       if(d.supplierConfirmation&&!d.release&&!d.paymentReviewRequired){
