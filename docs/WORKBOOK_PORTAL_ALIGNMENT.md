@@ -171,3 +171,6 @@ Development only. New supplier-check route and panel alongside the existing full
 
 ## 31 December 2026 — Daily Capitec ZIP preview
 Head Office development bank upload accepts a daily ZIP containing one account_transaction_history_YYYY_MM_DD.csv file or the existing plain CSV. In-memory extraction validates the member name, size, CRC and twelve headers. Local comparison of 30 December archive with independent extraction matched, zero transaction rows. Six altered archives rejected. No bank files included in Git. Original native format previews only, so neither path stages payments. Before posting, validate populated statements, cross-format deduplication and private original archive retention. No spreadsheet change or production rollout.
+
+## 31 December 2026 — Private Google pilot launcher
+Previous restart flags were ignored by both committed launchers. Both now select the exact Codespace HTTPS origin when DDD_DEV_PRIVATE_HTTPS=yes and DDD_DEV_HTTPS_ORIGIN matches the current forwarded origin. Local selector test passed. HTTP origin checks remain unchanged. Check port 5173 is private, recover existing database outside repo, preserve any uncommitted Codespace patch and verify real login. No production or workbook access change. Live verification pending.

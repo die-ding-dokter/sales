@@ -1,3 +1,4 @@
+import {devOrigin} from '../invitation-auth/dev-origin.mjs';
 // Explicitly loopback-only isolated development launcher. Not a production
 // service. Do not use real customer data, a production DB, or a public port.
 import { isAbsolute, dirname, relative, resolve, sep } from 'node:path';
@@ -21,12 +22,13 @@ if(!rel.startsWith('..'+sep)&&rel!=='..'&&!isAbsolute(rel))
   throw Error('Development database must be outside the repository.');
 if(!statSync(parent).isDirectory())throw Error('Private directory required.');
 if(existsSync(path)&&!statSync(path).isFile())throw Error('Private database file required.');
+const network=devOrigin();
 process.umask(0o077);
 const service=createPersistentAuth({path,verifyIdentity:createGoogleIdentityVerifier({clientId})});
 // Deliberately no real email transport in this loopback-only launcher.
 // Requests persist as queued/manual-review; the browser smoke injects a fixture sender.
 const operations=createCustomerApi({auth:service,path});
-const server=createDevAuthServer({service,clientId,origin:'http://localhost:5173',operations});
-server.listen(5173,'127.0.0.1',()=>console.log('Customer development pilot: http://localhost:5173 (synthetic test data only).'));
+const server=createDevAuthServer({service,clientId,...network,operations});
+server.listen(5173,'127.0.0.1',()=>console.log('Customer development pilot: '+network.origin+' (synthetic test data only).'));
 const stop=()=>server.close(()=>{operations.close();service.close();});
 process.once('SIGINT',stop);process.once('SIGTERM',stop);

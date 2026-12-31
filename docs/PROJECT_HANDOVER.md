@@ -69,3 +69,6 @@ Development only. New supplier-check route and panel alongside the existing full
 
 ## 31 December — Daily bank preview verification
 Commit f2a4bfda42c578b03586748720995be88d9fda17, GitHub run 53020913935 passed 45 automated and 5 browser tests. Local repeated fictional ZIP and CSV previews agreed. Native import returns staged:false before ledger writes. Park only native posting and duplicate prevention pending verified populated Capitec mapping (stable transaction identifier, dates, signs, fees, balance) and posting implementation. Before enabling, prove one ledger entry across CSV, ZIP, repeated batches and both entry points. Google login is a separate workstream. Resume the existing Google pilot.
+
+## 31 December 2026 — Private Google pilot launcher
+Previous restart flags were ignored by both committed launchers. Both now select the exact Codespace HTTPS origin when DDD_DEV_PRIVATE_HTTPS=yes and DDD_DEV_HTTPS_ORIGIN matches the current forwarded origin. Local selector test passed. HTTP origin checks remain unchanged. Check port 5173 is private, recover existing database outside repo, preserve any uncommitted Codespace patch and verify real login. No production or workbook access change. Live verification pending.
