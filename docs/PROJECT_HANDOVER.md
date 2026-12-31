@@ -34,3 +34,27 @@ Full-invoice clearance evolved into verified line allocation for purchasing revi
 Separate supplier-grouped drafts, stock confirmation, Head Office authorisation, printable documents and manual dispatch. Willem then proposed supplier payment before release and explicitly deferred that sequence for reconsideration. Keep customer payment rules in force.
 Direct goods receiving developed into inter-office transfers. Associates may request between offices. Head Office approves and coordinates. Notify initiator and sender. Waybill or automatic unique handover number activates tracking. Actual departure and receipt control custody. Designated recipients confirm matching deliveries. Head Office resolves holds. Ledger tests do not prove screen integration.
 Common dashboard delivery is incremental. Retain the planned service reports, weekly reporting, promotion validity and 4 January marketing preparations alongside the access pilot. Compare every later change against this history and track unresolved decisions separately from implementation defects.
+
+## Carry-forward register | 31 December 2026
+Reconciliation of selected Continue Workbook Planning passages with Portal Build Continued and the linked registers. Open means completion evidence is still needed. Only explicit postponements are treated as deferred. Review this list before closing a calendar task. Record the evidence, date and remaining exceptions when a status changes.
+
+### Initial release priorities from 28 December
+- Access and onboarding | Real Google pilot pending. Preserve the recovered client. Check account suspension, role visibility and cross-associate continuity using separate accounts. Keep private supplier, cost and payout data restricted.
+- Data integrity and recovery | Demonstrate backup and restore in isolation, then compare customer, quote, order and audit references. A successful restart alone does not establish recoverability.
+- Customer to order | Test an amendment through actual email delivery, customer approval and retained history. Validate duplicate prevention and continuity across staff. Confirm the manual fallback and reconcile overlapping edits before relying on two-way synchronisation.
+- Basic service tickets | Earlier worksheet billing checks do not close the guided workflow. Demonstrate intake, assignment, authorisation, follow-up and closure with evidence. Track technician access and payouts separately.
+
+### Unfinished work requiring evidence or prioritisation
+- Banking (29 December) | Original twelve-column Capitec CSV header recognised. Verify populated rows including signs, dates, balances and fees before posting. Test duplicate imports across both entry points, one private archive, monthly PDF reconciliation, refunds, reversals and allocation corrections. Retain original evidence. No assumption of automatic posting.
+- Reserve (28 December) | R150 pooled delivery reserve stays outside commissionable profit even if supplier delivery is included. Verify actual contributions, courier deductions and balance reconciliation separately from pricing tests.
+- Labour and commissions | Validate labour concessions, mixed invoices, technician payments, commission splits, monthly statements and 25th cutoff. Preserve settled rates. Test diagnostic, post-repair and insurance reports separately.
+- Sales continuity | Verify promotion codes and expiry, follow-up reminders, weekly responses, missing submissions, targets and dashboard counts with populated records. Keep head-office-only data out of the single associate workflow.
+- Procurement and transfers | Verify supplier stock and price refresh, multi-supplier bundles, reserve reconciliation, partial deliveries, returns and exceptions. Check actual portal notices and recipient-specific workbook fallback. Fixture tests alone do not establish operational delivery.
+
+### Decisions, deferrals and resolved checkpoints
+- Open for Willem | Supplier payment before PO release was proposed and then parked. Revisit at purchasing review. The paid customer line requirement remains confirmed.
+- Explicitly deferred | Cosmetic document branding until stable operation. Retain approved letterhead and original logo. Advanced automation follows core launch functions. Do not silently defer core permissions or recovery.
+- Later evidence | The 30 December pending PO authorisation checkpoint was recovered and validated on 31 December. See the implementation register's PO recovery section. Do not rebuild it or treat that validation as supplier-payment approval.
+- Follow-up | Track Rhoda's rate feed separately from tested rounding logic. Confirm remaining licensing, service and finance priorities before declaring launch readiness.
+
+Coverage remains partial. Unretrieved conversation passages, items without later evidence and unverified calendar completion must not be inferred complete.
