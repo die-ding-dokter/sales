@@ -109,6 +109,16 @@
       <h3>Daily transactions</h3><div id="bank-list" class="customer-results"></div>
       <button id="bank-more" type="button" class="secondary" hidden>More transactions</button>
     </section>
+    <section id="receiving-panel" class="panel" hidden>
+      <h2>Goods receiving</h2>
+      <p>Confirm physical receipt at your assigned location. Discrepancies go to Head Office; this does not release stock to customers or trigger payment.</p>
+      <label for="receiving-query">Receiving reference or product</label>
+      <input id="receiving-query" type="search" maxlength="160">
+      <button type="button" id="receiving-refresh">Refresh receiving queue</button>
+      <p id="receiving-message" role="status"></p>
+      <div id="receiving-admin" hidden></div>
+      <div id="receiving-assignments"></div>
+    </section>
     <section id="sales-workspace" class="panel" hidden>
       <h2>Needs assessment → product selection → proposal</h2>
       <p id="sales-customer" class="customer-code"></p>

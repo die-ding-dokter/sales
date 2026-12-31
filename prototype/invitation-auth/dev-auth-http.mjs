@@ -11,6 +11,7 @@ const frontend = new Map([
   ['/sales-ui.js', ['text/javascript', 'sales-ui.js']],
   ['/quote-ui.js', ['text/javascript','quote-ui.js']],
   ['/order-ui.js', ['text/javascript','order-ui.js']],
+  ['/receiving-ui.js', ['text/javascript','receiving-ui.js']],
   ['/bank-ui.js', ['text/javascript','bank-ui.js']],
   ['/quote-response', ['text/html','quote-response.html']],
   ['/quote-response.js', ['text/javascript','quote-response.js']],

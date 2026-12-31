@@ -10,6 +10,7 @@ import { DomainError, hasRole } from '../../shared/model.js';
 import { createSalesWorkflow } from './proposal-api.js';
 import { createFormalQuoteWorkflow } from './formal-quote-api.js';
 import { createOrderWorkflow } from './order-api.js';
+import { createReceivingWorkflow } from './receiving-api.js';
 
 type Auth = { session(token: string): unknown };
 type ConfirmationMessage = { to: string; subject: string; text: string };
@@ -118,6 +119,8 @@ export function createCustomerApi({auth, path, clock=Date.now, confirmationOrigi
   try { quotes=createFormalQuoteWorkflow(db,clock,write,confirmationOrigin,sendQuote); } catch(error) { db.close(); throw error; }
   let orders: ReturnType<typeof createOrderWorkflow>;
   try { orders=createOrderWorkflow(db,clock,write); } catch(error) { db.close(); throw error; }
+  let receiving: ReturnType<typeof createReceivingWorkflow>;
+  try { receiving=createReceivingWorkflow(db,clock,write); } catch(error) { db.close(); throw error; }
   const customerRow=(id:string,tenant:string)=>db.prepare('SELECT * FROM ops_customers WHERE id=? AND tenant_id=?').get(id,tenant) as unknown as Row|undefined;
   const amendmentRow=(id:string,tenant:string)=>db.prepare('SELECT * FROM ops_customer_amendments WHERE id=? AND tenant_id=?').get(id,tenant) as unknown as Amendment|undefined;
   const pendingRow=(row:Row)=>db.prepare("SELECT * FROM ops_customer_amendments WHERE tenant_id=? AND customer_id=? AND confirmation_status='pending' ORDER BY rowid DESC LIMIT 1").get(row.tenant_id,row.id) as unknown as Amendment|undefined;
@@ -213,6 +216,7 @@ export function createCustomerApi({auth, path, clock=Date.now, confirmationOrigi
       });
       const admin = hasRole(actor,'Admin');
       if (method !== 'POST') return {status:405,body:{error:'METHOD_NOT_ALLOWED'}};
+      if (pathname.startsWith('/api/operations/receiving/')) return receiving.handle(pathname,actor,payload);
       if (pathname.startsWith('/api/operations/orders/')||pathname.startsWith('/api/operations/bank/')) return await orders.handle(pathname,actor,payload);
       if (pathname.startsWith('/api/operations/quotes/')) return await quotes.handle(pathname,actor,payload);
       if (/^\/api\/operations\/(catalogue|needs|proposals|sales)\//.test(pathname)) return sales.handle(pathname,actor,payload);

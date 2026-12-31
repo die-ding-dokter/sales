@@ -43,3 +43,6 @@
 @media print{#bank-panel{display:none!important}}
 
 #bank-list{display:grid;gap:12px} #bank-list .bank-item{border:1px solid #cfd8e3;border-radius:8px;padding:14px;overflow-wrap:anywhere} #bank-list .bank-item p{margin:.5rem 0;} #bank-list .bank-item strong{display:block} #bank-list form{margin-top:.75rem} #bank-batches p{overflow-wrap:anywhere}
+
+#receiving-panel input[type=checkbox]{width:auto;margin:0 0 0 .75rem}#receiving-panel textarea{display:block;width:100%;font:inherit;min-height:5rem;border:1px solid #bfcbd5;border-radius:7px;padding:10px}#receiving-panel h3,#receiving-panel p{overflow-wrap:anywhere}
+@media print{#receiving-panel{display:none!important}}
