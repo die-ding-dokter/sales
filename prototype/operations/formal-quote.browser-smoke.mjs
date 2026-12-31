@@ -158,6 +158,28 @@ test('browser: request, review, issue, print and accept a formal quotation',{tim
   await ap.getByRole('button',{name:'Export authorised purchase order'}).click();
   await ap.getByRole('link',{name:/Download DDD-PO-.*_Supplier_Schedule.csv/}).waitFor();
   await ap.getByRole('link',{name:'Download V7_Supplier_PO_Releases.csv'}).waitFor();
+  await ap.getByLabel('Verified supplier name').fill('Fixture Supplier Ltd');
+  await ap.getByLabel('Verified supplier email').fill('supplier@example.test');
+  await ap.getByLabel('Verified Head Office purchasing email').fill('buyer@example.test');
+  await ap.getByLabel('Head Office delivery / collection instructions').fill('Fixture Head Office receiving');
+  await ap.getByLabel('Verified supplier quotation reference').fill('FIXTURE-SQ-01');
+  await ap.getByLabel('Agreed supplier terms').fill('Fixture agreed supplier terms');
+  await ap.getByLabel('Retained recipient verification evidence').fill('Fixture private recipient verification');
+  await ap.getByRole('button',{name:'Prepare printable supplier PO'}).click();
+  await ap.getByText(/PO document prepared — not dispatched/).waitFor();
+  await ap.locator('#order-document-content').getByText('Supplier: Fixture Supplier Ltd').waitFor();
+  const supplierDoc=await ap.locator('#order-document-content').textContent();
+  assert.match(supplierDoc,/FIXTURE-PRIVATE-0/);assert.doesNotMatch(supplierDoc,/Fixture Customer|DDD-INV-|DDD-Q-|DDD-O-|Fixture private recipient verification|Fixture reserve funding/);
+  if(process.env.DDD_PO_SCREENSHOT)await ap.locator('#order-document').screenshot({path:process.env.DDD_PO_SCREENSHOT});
+  await ap.getByLabel('Confirm actual dispatch recipient').fill('supplier@example.test');
+  await ap.getByLabel('Actual dispatch date').fill('2026-12-29');
+  await ap.getByLabel('Retained dispatch evidence').fill('Fixture sent exact document evidence');
+  await ap.getByRole('button',{name:'Record manual dispatch'}).click();
+  await ap.getByText(/Dispatched \(manual evidence\)/).first().waitFor();
+  await ap.getByRole('button',{name:'Export private PO dispatch record'}).click();
+  await ap.getByRole('link',{name:'Download V7_Supplier_PO_Dispatch.csv'}).waitFor();
+  assert.equal(await p.getByText('supplier@example.test',{exact:false}).count(),0);
+
   await ap.locator('#order-export').click();await ap.getByRole('link',{name:'Download V7_Payment_Allocations.csv'}).waitFor();
 
   const debit=ap.locator('#bank-list article').filter({hasText:'QA-DEBIT-1'});

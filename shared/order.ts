@@ -26,3 +26,17 @@ export const purchaseReleaseSchema=z.object({
 }).strict().refine(p=>p.supplierFreightCents===0||p.freightFundingEvidence.length>=3,{message:'Positive freight requires funding evidence'});
 export const purchaseReleaseHeaders=['Purchase order reference','Supplier draft reference','Supplier code','Goods subtotal (R)','Confirmed supplier freight (R)','Supplier total (R)','Authorised by (Head Office)','Authorised at','Current supplier evidence','Final release evidence','Freight funding evidence','Dispatch status'] as const;
 export const supplierPurchaseHeaders=['Purchase order reference','Issue date','Supplier code','Row type','Supplier SKU','Quantity','Unit cost incl. VAT (R)','Amount (R)'] as const;
+
+// Development purchase document and separately recorded MANUAL dispatch. No sender.
+const poText=(max:number)=>z.string().trim().min(3).max(max).refine(v=>!/[\x00-\x1F\x7F]/.test(v),'Use plain single-line text');
+export const purchaseDocumentSchema=z.object({
+  id:z.uuid(),requestId:z.uuid(),supplierName:poText(160),supplierEmail:z.email().max(254),
+  buyerEmail:z.email().max(254),deliveryInstructions:poText(500),supplierQuoteReference:poText(160),
+  agreedTerms:poText(500),recipientEvidence:poText(500),confirmed:z.literal(true)
+}).strict();
+export const purchaseDispatchSchema=z.object({
+  id:z.uuid(),requestId:z.uuid(),documentDigest:z.string().regex(/^[a-f0-9]{64}$/),
+  recipientEmail:z.email().max(254),dispatchDate:z.iso.date(),
+  channel:z.enum(['Email','Supplier portal','Hand delivery']),evidence:poText(500),confirmed:z.literal(true)
+}).strict();
+export const purchaseDispatchHeaders=['Purchase order reference','Supplier code','Supplier name','Verified recipient email','Document SHA-256','Document prepared by','Document prepared at','Recipient verification evidence','Dispatch status','Dispatch date','Dispatch channel','Dispatch evidence','Dispatch recorded by','Dispatch recorded at'] as const;

@@ -1,7 +1,7 @@
 // Private, isolated development workflow. Acceptance never equals payment.
 // One immutable order/invoice per accepted quote; one receipt per unique bank credit.
 import {DatabaseSync} from 'node:sqlite';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {ZodError,z} from 'zod';
 import {allocationState,allocationPlanSchema,allocationInputSchema,allocationPlanHeaders,allocationLedgerHeaders,supplierDraftHeaders,AllocationRuleError,type AllocationLine,type PaymentAllocation} from '../../shared/payment-allocation.js';
 import {createBankWorkflow} from './bank-api.js';
@@ -9,7 +9,7 @@ import {csvCell,hasRole,type Actor} from '../../shared/model.js';
 import {businessDate} from '../../shared/proposal.js';
 import {paymentGate,type PaymentEvidence} from '../../shared/operations-rules.js';
 import {type CalculatedQuote} from '../../shared/formal-quote.js';
-import {orderIdSchema,orderIssueSchema,receiptInputSchema,orderSummaryHeaders,orderRegisterHeaders,paymentLogHeaders,receiptRegisterHeaders,purchaseReleaseSchema,purchaseReleaseHeaders,supplierPurchaseHeaders} from '../../shared/order.js';
+import {orderIdSchema,orderIssueSchema,receiptInputSchema,orderSummaryHeaders,orderRegisterHeaders,paymentLogHeaders,receiptRegisterHeaders,purchaseReleaseSchema,purchaseReleaseHeaders,supplierPurchaseHeaders,purchaseDocumentSchema,purchaseDispatchSchema,purchaseDispatchHeaders} from '../../shared/order.js';
 const prefix='/api/operations/orders/';
 type QuoteRow={id:string;tenant_id:string;reference:string;customer_id:string;owner_id:string;approved_by:string|null;status:string;version:number;snapshot_json:string|null;response_json:string|null};
 type Lock={customerCode:string;customerName:string;customerVersion:number;quote:CalculatedQuote};
@@ -45,6 +45,8 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
     CREATE TABLE IF NOT EXISTS ops_supplier_draft_lines(draft_id TEXT NOT NULL REFERENCES ops_supplier_drafts(id),tenant_id TEXT NOT NULL,order_id TEXT NOT NULL REFERENCES ops_orders(id),order_reference TEXT NOT NULL,invoice_reference TEXT NOT NULL,line_reference TEXT NOT NULL,supplier_sku TEXT NOT NULL,quantity INTEGER NOT NULL,unit_cost_cents INTEGER NOT NULL,PRIMARY KEY(tenant_id,line_reference));
     CREATE TABLE IF NOT EXISTS ops_supplier_draft_reviews(draft_id TEXT PRIMARY KEY REFERENCES ops_supplier_drafts(id),tenant_id TEXT NOT NULL,confirmed_by TEXT NOT NULL REFERENCES users(id),confirmed_at TEXT NOT NULL,evidence TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ops_supplier_po_releases(draft_id TEXT PRIMARY KEY REFERENCES ops_supplier_drafts(id),tenant_id TEXT NOT NULL,request_id TEXT NOT NULL,reference TEXT NOT NULL UNIQUE,goods_cents INTEGER NOT NULL CHECK(goods_cents>0),freight_cents INTEGER NOT NULL CHECK(freight_cents>=0),approved_by TEXT NOT NULL REFERENCES users(id),approved_at TEXT NOT NULL,issue_date TEXT NOT NULL,active_supplier_evidence TEXT NOT NULL,release_evidence TEXT NOT NULL,freight_funding_evidence TEXT NOT NULL,UNIQUE(tenant_id,request_id));
+    CREATE TABLE IF NOT EXISTS ops_supplier_po_documents(draft_id TEXT PRIMARY KEY REFERENCES ops_supplier_po_releases(draft_id),tenant_id TEXT NOT NULL,request_id TEXT NOT NULL,request_json TEXT NOT NULL,document_json TEXT NOT NULL,digest TEXT NOT NULL,prepared_by TEXT NOT NULL REFERENCES users(id),prepared_at TEXT NOT NULL,recipient_evidence TEXT NOT NULL,UNIQUE(tenant_id,request_id));
+    CREATE TABLE IF NOT EXISTS ops_supplier_po_dispatches(draft_id TEXT PRIMARY KEY REFERENCES ops_supplier_po_documents(draft_id),tenant_id TEXT NOT NULL,request_id TEXT NOT NULL,request_json TEXT NOT NULL,dispatch_date TEXT NOT NULL,channel TEXT NOT NULL,evidence TEXT NOT NULL,recorded_by TEXT NOT NULL REFERENCES users(id),recorded_at TEXT NOT NULL,UNIQUE(tenant_id,request_id));
     CREATE TABLE IF NOT EXISTS ops_order_events(sequence INTEGER PRIMARY KEY,tenant_id TEXT NOT NULL,order_id TEXT NOT NULL REFERENCES ops_orders(id),
       actor_id TEXT NOT NULL REFERENCES users(id),action TEXT NOT NULL,receipt_id TEXT REFERENCES ops_receipts(id),at TEXT NOT NULL);
   `);
@@ -124,13 +126,21 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
   type Release={draft_id:string;tenant_id:string;request_id:string;reference:string;goods_cents:number;freight_cents:number;approved_by:string;approved_at:string;issue_date:string;active_supplier_evidence:string;release_evidence:string;freight_funding_evidence:string};
   const releasedLines=(o:OrderRow)=>(db.prepare('SELECT l.line_reference FROM ops_supplier_draft_lines l JOIN ops_supplier_po_releases r ON l.draft_id=r.draft_id AND l.tenant_id=r.tenant_id WHERE l.tenant_id=? AND l.order_id=? ORDER BY l.line_reference').all(o.tenant_id,o.id) as {line_reference:string}[]).map(l=>l.line_reference);
   const releaseRow=(tenant:string,id:string)=>db.prepare('SELECT * FROM ops_supplier_po_releases WHERE tenant_id=? AND draft_id=?').get(tenant,id) as Release|undefined;
+  type DocumentRow={draft_id:string;tenant_id:string;request_id:string;request_json:string;document_json:string;digest:string;prepared_by:string;prepared_at:string;recipient_evidence:string};
+  type DispatchRow={draft_id:string;tenant_id:string;request_id:string;request_json:string;dispatch_date:string;channel:string;evidence:string;recorded_by:string;recorded_at:string};
+  type SupplierDocument={buyerName:string;buyerEmail:string;reference:string;authorisedDate:string;preparedDate:string;supplierName:string;supplierEmail:string;supplierQuoteReference:string;deliveryInstructions:string;agreedTerms:string;lines:Array<{supplierSku:string;quantity:number;unitCostCents:number;lineCents:number}>;goodsCents:number;freightCents:number;totalCents:number};
+  const documentRow=(tenant:string,id:string)=>db.prepare('SELECT * FROM ops_supplier_po_documents WHERE tenant_id=? AND draft_id=?').get(tenant,id) as DocumentRow|undefined;
+  const dispatchRow=(tenant:string,id:string)=>db.prepare('SELECT * FROM ops_supplier_po_dispatches WHERE tenant_id=? AND draft_id=?').get(tenant,id) as DispatchRow|undefined;
+  const digest=(s:string)=>createHash('sha256').update(s,'utf8').digest('hex');
+  const readDocument=(row:DocumentRow)=>{must(digest(row.document_json)===row.digest,'PO_DOCUMENT_INTEGRITY');return JSON.parse(row.document_json) as SupplierDocument;};
+  const dispatchedCount=(o:OrderRow)=>(db.prepare('SELECT COUNT(*) AS n FROM ops_supplier_draft_lines l JOIN ops_supplier_po_dispatches x ON l.draft_id=x.draft_id AND l.tenant_id=x.tenant_id WHERE l.tenant_id=? AND l.order_id=?').get(o.tenant_id,o.id) as {n:number}).n;
   type DraftLine={order_id:string;order_reference:string;invoice_reference:string;line_reference:string;supplier_sku:string;quantity:number;unit_cost_cents:number};
   const draftLines=(tenant:string,id:string)=>db.prepare('SELECT * FROM ops_supplier_draft_lines WHERE tenant_id=? AND draft_id=? ORDER BY line_reference').all(tenant,id) as DraftLine[];
   function draftView(tenant:string,d:Draft){
     const lines=draftLines(tenant,d.id),review=db.prepare('SELECT confirmed_by,confirmed_at,evidence FROM ops_supplier_draft_reviews WHERE tenant_id=? AND draft_id=?').get(tenant,d.id);
-    const release=releaseRow(tenant,d.id);
+    const release=releaseRow(tenant,d.id),document=documentRow(tenant,d.id),dispatch=dispatchRow(tenant,d.id);
     const held=lines.some(l=>!allocationView(order(l.order_id,tenant)).eligibleHardwareLineReferences.includes(l.line_reference));
-    return {id:d.id,reference:d.reference,supplierCode:d.supplier_code,supplierEvidence:d.supplier_evidence,createdBy:d.created_by,createdAt:d.created_at,lines:lines.map(l=>({orderReference:l.order_reference,invoiceReference:l.invoice_reference,lineReference:l.line_reference,supplierSku:l.supplier_sku,quantity:l.quantity,unitCostCents:l.unit_cost_cents})),goodsSubtotalCents:lines.reduce((n,l)=>n+l.quantity*l.unit_cost_cents,0),status:release?(held?'Authorised — payment review required':'Purchase order authorised — not dispatched'):held?'Payment review required':review?'Supplier confirmed — release held':'Draft — awaiting supplier confirmation',supplierConfirmation:review??null,release:release??null,paymentReviewRequired:held,purchaseReleased:!!release};
+    return {id:d.id,reference:d.reference,supplierCode:d.supplier_code,supplierEvidence:d.supplier_evidence,createdBy:d.created_by,createdAt:d.created_at,lines:lines.map(l=>({orderReference:l.order_reference,invoiceReference:l.invoice_reference,lineReference:l.line_reference,supplierSku:l.supplier_sku,quantity:l.quantity,unitCostCents:l.unit_cost_cents})),goodsSubtotalCents:lines.reduce((n,l)=>n+l.quantity*l.unit_cost_cents,0),status:release?(held?(dispatch?'Dispatched — payment review required':'Authorised — payment review required'):dispatch?'Dispatched (manual evidence)':document?'PO document prepared — not dispatched':'Purchase order authorised — not dispatched'):held?'Payment review required':review?'Supplier confirmed — release held':'Draft — awaiting supplier confirmation',supplierConfirmation:review??null,release:release??null,document:document?{digest:document.digest,supplierEmail:readDocument(document).supplierEmail,preparedAt:document.prepared_at}:null,dispatch:dispatch?{date:dispatch.dispatch_date,channel:dispatch.channel,recordedAt:dispatch.recorded_at}:null,paymentReviewRequired:held,purchaseReleased:!!release};
   }
   function getDraft(tenant:string,id:string){const d=db.prepare('SELECT * FROM ops_supplier_drafts WHERE tenant_id=? AND id=?').get(tenant,id) as Draft|undefined;must(d,'NOT_FOUND',404);return d;}
   function createSupplierDraft(a:Actor,p:z.infer<typeof draftSchema>){
@@ -176,14 +186,59 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
     for(const l of lines)event(order(l.order_id,a.tid),a,'supplier-po-authorised');
     return ok({draft:draftView(a.tid,d)},201);
   }
+  // Revalidate payment and every locked supplier line before document access or new dispatch.
+  function documentGate(a:Actor,id:string){
+    const d=getDraft(a.tid,id),r=releaseRow(a.tid,id),lines=draftLines(a.tid,id);
+    must(r,'PO_AUTHORISATION_REQUIRED');must(lines.length>0,'PO_LOCKED_LINE_MISMATCH');
+    must(db.prepare('SELECT 1 FROM ops_supplier_draft_reviews WHERE tenant_id=? AND draft_id=?').get(a.tid,id),'SUPPLIER_CONFIRMATION_REQUIRED');
+    let goods=0;
+    for(const l of lines){
+      const o=order(l.order_id,a.tid),q=quote(o.quote_id,a.tid),locked=(JSON.parse(q.snapshot_json!) as Lock).quote.lines.find(x=>q.reference+'-L'+x.lineNumber===l.line_reference);
+      must(locked&&l.order_reference===o.reference&&l.invoice_reference===o.invoice_reference&&locked.privateReview.supplierCode===d.supplier_code&&locked.privateReview.supplierSku===l.supplier_sku&&locked.quantity===l.quantity&&locked.privateReview.costCents===l.unit_cost_cents,'PO_LOCKED_LINE_MISMATCH');
+      must(allocationView(o).eligibleHardwareLineReferences.includes(l.line_reference),'PAYMENT_REVIEW_REQUIRED');
+      goods+=l.quantity*l.unit_cost_cents;
+    }
+    must(Number.isSafeInteger(goods)&&goods===r.goods_cents&&Number.isSafeInteger(goods+r.freight_cents),'PO_AMOUNT_REVIEW_REQUIRED');
+    return {d,r,lines};
+  }
+  function prepareSupplierDocument(a:Actor,p:z.infer<typeof purchaseDocumentSchema>){
+    const {d,r,lines}=documentGate(a,p.id),prior=documentRow(a.tid,d.id);
+    if(prior){must(prior.request_json===JSON.stringify(p)&&prior.prepared_by===a.oid,'PO_DOCUMENT_LOCKED');return ok({draft:draftView(a.tid,d),document:readDocument(prior),digest:prior.digest});}
+    must(!db.prepare('SELECT 1 FROM ops_supplier_po_documents WHERE tenant_id=? AND request_id=?').get(a.tid,p.requestId),'PO_DOCUMENT_REQUEST_CONFLICT');
+    const document:SupplierDocument={buyerName:'Die Ding Dokter (Pty) Ltd',buyerEmail:p.buyerEmail,reference:r.reference,authorisedDate:r.issue_date,preparedDate:today(),supplierName:p.supplierName,supplierEmail:p.supplierEmail,supplierQuoteReference:p.supplierQuoteReference,deliveryInstructions:p.deliveryInstructions,agreedTerms:p.agreedTerms,lines:lines.map(l=>({supplierSku:l.supplier_sku,quantity:l.quantity,unitCostCents:l.unit_cost_cents,lineCents:l.quantity*l.unit_cost_cents})),goodsCents:r.goods_cents,freightCents:r.freight_cents,totalCents:r.goods_cents+r.freight_cents};
+    const json=JSON.stringify(document),hash=digest(json);
+    db.prepare('INSERT INTO ops_supplier_po_documents VALUES(?,?,?,?,?,?,?,?,?)').run(d.id,a.tid,p.requestId,JSON.stringify(p),json,hash,a.oid,now(),p.recipientEvidence);
+    for(const l of lines)event(order(l.order_id,a.tid),a,'supplier-po-document-prepared');
+    return ok({draft:draftView(a.tid,d),document,digest:hash},201);
+  }
+  function getSupplierDocument(a:Actor,id:string){
+    const {d,lines}=documentGate(a,id),row=documentRow(a.tid,id);must(row,'PO_DOCUMENT_REQUIRED');
+    for(const l of lines)event(order(l.order_id,a.tid),a,'supplier-po-document-viewed');
+    return ok({document:readDocument(row),digest:row.digest,draft:draftView(a.tid,d)});
+  }
+  function recordSupplierDispatch(a:Actor,p:z.infer<typeof purchaseDispatchSchema>){
+    const d=getDraft(a.tid,p.id),prior=dispatchRow(a.tid,d.id);
+    if(prior){must(prior.request_json===JSON.stringify(p)&&prior.recorded_by===a.oid,'PO_DISPATCH_ALREADY_RECORDED');return ok({draft:draftView(a.tid,d)});}
+    const {lines}=documentGate(a,d.id),row=documentRow(a.tid,d.id);must(row,'PO_DOCUMENT_REQUIRED');
+    const doc=readDocument(row);
+    must(p.documentDigest===row.digest&&p.recipientEmail===doc.supplierEmail,'PO_DOCUMENT_RECIPIENT_MISMATCH');
+    must(p.dispatchDate>=doc.preparedDate&&p.dispatchDate<=today(),'PO_DISPATCH_DATE_INVALID');
+    must(!db.prepare('SELECT 1 FROM ops_supplier_po_dispatches WHERE tenant_id=? AND request_id=?').get(a.tid,p.requestId),'PO_DISPATCH_REQUEST_CONFLICT');
+    db.prepare('INSERT INTO ops_supplier_po_dispatches VALUES(?,?,?,?,?,?,?,?,?)').run(d.id,a.tid,p.requestId,JSON.stringify(p),p.dispatchDate,p.channel,p.evidence,a.oid,now());
+    for(const l of lines)event(order(l.order_id,a.tid),a,'supplier-po-manual-dispatch-recorded');
+    return ok({draft:draftView(a.tid,d)},201);
+  }
+  function exportSupplierDispatch(a:Actor,id:string){
+    const d=getDraft(a.tid,id),r=releaseRow(a.tid,id),row=documentRow(a.tid,id),sent=dispatchRow(a.tid,id);
+    must(r&&row,'PO_DOCUMENT_REQUIRED');const doc=readDocument(row),v=draftView(a.tid,d);
+    const dispatchCsv=csv([purchaseDispatchHeaders,[r.reference,d.supplier_code,doc.supplierName,doc.supplierEmail,row.digest,row.prepared_by,row.prepared_at,row.recipient_evidence,v.status,sent?.dispatch_date??'',sent?.channel??'',sent?.evidence??'',sent?.recorded_by??'',sent?.recorded_at??'']]);
+    return ok({dispatchCsv});
+  }
   function exportSupplierPO(a:Actor,id:string){
-    const d=getDraft(a.tid,id),r=releaseRow(a.tid,id);
-    must(r,'PO_AUTHORISATION_REQUIRED');
-    const lines=draftLines(a.tid,id);
-    must(lines.every(l=>allocationView(order(l.order_id,a.tid)).eligibleHardwareLineReferences.includes(l.line_reference)),'PAYMENT_REVIEW_REQUIRED');
+    const {d,r,lines}=documentGate(a,id);
     const base=[r.reference,r.issue_date,d.supplier_code];
     const supplierCsv=csv([supplierPurchaseHeaders,...lines.map(l=>[...base,'Goods',l.supplier_sku,l.quantity,rand(l.unit_cost_cents),rand(l.quantity*l.unit_cost_cents)]),[...base,'Freight','','','',rand(r.freight_cents)],[...base,'Total','','','',rand(r.goods_cents+r.freight_cents)]]);
-    const releaseCsv=csv([purchaseReleaseHeaders,[r.reference,d.reference,d.supplier_code,rand(r.goods_cents),rand(r.freight_cents),rand(r.goods_cents+r.freight_cents),r.approved_by,r.approved_at,r.active_supplier_evidence,r.release_evidence,r.freight_funding_evidence,'Not dispatched']]);
+    const releaseCsv=csv([purchaseReleaseHeaders,[r.reference,d.reference,d.supplier_code,rand(r.goods_cents),rand(r.freight_cents),rand(r.goods_cents+r.freight_cents),r.approved_by,r.approved_at,r.active_supplier_evidence,r.release_evidence,r.freight_funding_evidence,dispatchRow(a.tid,id)?'Dispatched (manual evidence)':'Not dispatched']]);
     for(const l of lines)event(order(l.order_id,a.tid),a,'supplier-po-exported');
     return ok({supplierCsv,releaseCsv});
   }
@@ -203,11 +258,11 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
     return [...groups].sort(([a],[b])=>a.localeCompare(b)).map(([supplierCode,lines])=>({supplierCode,lines,goodsSubtotalCents:lines.reduce((sum,l)=>sum+l.quantity*l.lockedUnitCostCents,0),status:'Review only — supplier, stock and cost confirmation required',purchaseReleased:false}));
   }
   function view(o:OrderRow,a:Actor){
-    const s=parse(o),rs=receipts(o),p=amounts(o,rs),released=releasedLines(o).length;
+    const s=parse(o),rs=receipts(o),p=amounts(o,rs),released=releasedLines(o).length,dispatched=dispatchedCount(o);
     return {id:o.id,reference:o.reference,invoiceReference:o.invoice_reference,invoiceDate:o.issue_date,acceptedDate:o.accepted_date,version:o.version,invoice:s.invoice,
       verifiedCents:p.clearedCents,outstandingCents:p.outstandingCents,paymentStatus:p.cleared?'Cleared':p.clearedCents?'Partially paid':'Unpaid',
-      nextStep:released?'Head Office authorised '+released+' of '+s.invoice.lines.length+' hardware line(s); supplier dispatch not recorded':p.cleared?'Await separate Head Office reconciliation and purchasing review':'Await verified bank credit',
-      purchaseReleased:released>0&&released===s.invoice.lines.length,releasedHardwareLineCount:released,receipts:rs.map(r=>safeReceipt(o,r)),
+      nextStep:released?'Head Office authorised '+released+' of '+s.invoice.lines.length+' hardware line(s); '+dispatched+' with manual dispatch recorded':p.cleared?'Await separate Head Office reconciliation and purchasing review':'Await verified bank credit',
+      purchaseReleased:released>0&&released===s.invoice.lines.length,releasedHardwareLineCount:released,dispatchedHardwareLineCount:dispatched,receipts:rs.map(r=>safeReceipt(o,r)),
       ...(hasRole(a,'Admin')?{ownerId:o.owner_id,createdBy:o.created_by,quoteApprovedBy:s.quoteApprovedBy,lockedLandedCents:s.lockedLandedCents,lockedLineRefs:s.lockedLineRefs,allocation:allocationView(o),privateReceipts:rs.map(r=>({reference:r.reference,bankReference:r.bank_reference,evidence:r.evidence,verifiedBy:r.verified_by}))}:{})};
   }
   function issuedSnapshot(q:QuoteRow):Snapshot{
@@ -264,6 +319,10 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
       if(path===prefix+'supplier-draft'){must(admin,'FORBIDDEN',403);const p=draftSchema.parse(payload);return write(()=>createSupplierDraft(a,p));}
       if(path===prefix+'supplier-confirm'){must(admin,'FORBIDDEN',403);const p=confirmSchema.parse(payload);return write(()=>confirmSupplierDraft(a,p));}
       if(path===prefix+'supplier-release'){must(admin,'FORBIDDEN',403);const p=purchaseReleaseSchema.parse(payload);return write(()=>releaseSupplierDraft(a,p));}
+      if(path===prefix+'supplier-document-prepare'){must(admin,'FORBIDDEN',403);const p=purchaseDocumentSchema.parse(payload);return write(()=>prepareSupplierDocument(a,p));}
+      if(path===prefix+'supplier-document-get'){must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);return write(()=>getSupplierDocument(a,id));}
+      if(path===prefix+'supplier-dispatch-record'){must(admin,'FORBIDDEN',403);const p=purchaseDispatchSchema.parse(payload);return write(()=>recordSupplierDispatch(a,p));}
+      if(path===prefix+'supplier-dispatch-export'){must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);return write(()=>exportSupplierDispatch(a,id));}
       if(path===prefix+'supplier-release-export'){must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);return write(()=>exportSupplierPO(a,id));}
       if(path===prefix+'supplier-draft-export'){must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);return write(()=>{const d=draftView(tenant,getDraft(tenant,id)),r=d.supplierConfirmation;return ok({draftCsv:csv([supplierDraftHeaders,...d.lines.map(l=>[d.reference,d.supplierCode,l.orderReference,l.invoiceReference,l.lineReference,l.supplierSku,l.quantity,rand(l.unitCostCents),rand(l.quantity*l.unitCostCents),d.status,d.supplierEvidence,d.createdBy,d.createdAt,r?.evidence??'',r?.confirmed_by??'',r?.confirmed_at??''])])});});}
       if(path===prefix+'supplier-preview'){must(admin,'FORBIDDEN',403);must(payload&&typeof payload==='object'&&!Array.isArray(payload)&&Object.keys(payload).length===0,'INVALID_ORDER_REQUEST',400);return ok({groups:supplierPreview(tenant),drafts:(db.prepare('SELECT * FROM ops_supplier_drafts WHERE tenant_id=? ORDER BY rowid DESC').all(tenant) as Draft[]).map(d=>draftView(tenant,d))});}
