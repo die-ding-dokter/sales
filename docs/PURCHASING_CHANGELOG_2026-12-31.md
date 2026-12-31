@@ -1,5 +1,6 @@
 # Purchasing decisions
 
-## 2026-12-31 — Supplier payment before PO release
-Willem confirmed two separate controls. Only customer order lines marked fully paid through verified allocation may enter a supplier PO draft. Keep reconciliation and applicable delivery checks. Head Office may release a PO only once Die Ding Dokter has paid the supplier. Approval, supplier stock confirmation and freight funding alone are insufficient. Open blocker: link supplier payment evidence, amount, date and reference to the correct supplier and draft, check coverage before release and prevent payment reuse. Test unpaid, partial, wrong supplier, replay, and paid cases. Existing development release does not enforce this independently. No live release authorised.
+## 2026-12-31 — Supplier payment timing pending Willem’s review
+Confirmed: only fully paid customer lines with verified allocation may enter a supplier PO draft. Retain reconciliation and applicable delivery checks.
+Open decision for Willem before finalising supplier PO release: must Die Ding Dokter pay the supplier before releasing the PO, or does the supplier need the PO first? Revisit evidence and timing at the purchasing review. Earlier payment-before-release proposal is on hold. Keep existing development controls unchanged pending decision. No live release authorised.
 Associate development dashboard now separates formal sales from legacy history. Legacy purchase queue and draft labelled for restricted use. Full transaction verification pending.
