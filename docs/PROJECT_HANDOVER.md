@@ -7,7 +7,7 @@ GitHub run 52978630828 passed 43 automated and five browser tests. Real Google s
 
 ## Open work
 - Development workbooks use Africa/Johannesburg. Formal dashboard counts separated from legacy totals. Test populated figures and correct Head Office contact alignment and phone errors.
-- Require customer payment allocated to each purchased item. Supplier payment timing deferred to Willem. Keep legacy full-payment controls. Test mixed invoice, multi-supplier purchasing, receiving, transfers and reconciliation end to end.
+- Require customer payment allocated to each purchased item. Submit first and release for payment after quote and full availability. Keep legacy full-payment controls. Test mixed invoice, multi-supplier purchasing, receiving, transfers and reconciliation end to end.
 - Transfer ledger tested with fixtures. Connect role-based screens, notifications and workbook records. Add common dashboard and linked detail views progressively.
 - Microsoft USD licence rates rounded upward at 05:00 SAST. Confirm supplier feed with Rhoda. Live scheduling pending.
 - Reconcile 26 Google Tasks and Calendar blocks with verified progress. Update both registers and changelogs at milestones. Prepare marketing and associate meeting for 4 January. No production release confirmed.
@@ -52,9 +52,13 @@ Reconciliation of selected Continue Workbook Planning passages with Portal Build
 - Procurement and transfers | Verify supplier stock and price refresh, multi-supplier bundles, reserve reconciliation, partial deliveries, returns and exceptions. Check actual portal notices and recipient-specific workbook fallback. Fixture tests alone do not establish operational delivery.
 
 ### Decisions, deferrals and resolved checkpoints
-- Open for Willem | Supplier payment before PO release was proposed and then parked. Revisit at purchasing review. The paid customer line requirement remains confirmed.
+- Resolved | See confirmed PO submission and payment sequence below.
 - Explicitly deferred | Cosmetic document branding until stable operation. Retain approved letterhead and original logo. Advanced automation follows core launch functions. Do not silently defer core permissions or recovery.
 - Later evidence | The 30 December pending PO authorisation checkpoint was recovered and validated on 31 December. See the implementation register's PO recovery section. Do not rebuild it or treat that validation as supplier-payment approval.
 - Follow-up | Track Rhoda's rate feed separately from tested rounding logic. Confirm remaining licensing, service and finance priorities before declaring launch readiness.
 
 Coverage remains partial. Unretrieved conversation passages, items without later evidence and unverified calendar completion must not be inferred complete.
+
+## 31 December 2026 — Confirmed PO submission and payment sequence
+Supersedes the earlier parked supplier-payment decision and any suggestion that payment precedes submission. Only verified, fully paid customer lines may enter the PO. Head Office submits the PO first. Record the supplier quote and availability separately, including a separate stock email when supplied. Link both to the same PO. Keep payment on hold until the quote is recorded and every ordered line is available in full. Then Head Office may release the PO for payment. Notify Willem with the supplier, PO, amount due and copyable supplier quotation or invoice number as payment reference. Retain proof of actual payment separately. Release for payment does not initiate a bank transfer.
+Development change pending. Existing supplier confirmation before PO authorisation is not this sequence. Test missing quote, partial or missing availability, mismatched references, duplicate reminders, and full availability before rollout. No live action.
