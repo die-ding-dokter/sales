@@ -72,3 +72,8 @@ Commit f2a4bfda42c578b03586748720995be88d9fda17, GitHub run 53020913935 passed 4
 
 ## 31 December 2026 — Private Google pilot launcher
 Previous restart flags were ignored by both committed launchers. Both now select the exact Codespace HTTPS origin when DDD_DEV_PRIVATE_HTTPS=yes and DDD_DEV_HTTPS_ORIGIN matches the current forwarded origin. Local selector test passed. HTTP origin checks remain unchanged. Check port 5173 is private, recover existing database outside repo, preserve any uncommitted Codespace patch and verify real login. No production or workbook access change. Live verification pending.
+
+## 31 December 2026 — Open roadmap items for Willem
+- [ ] Set up a restricted staging site based on operations-development. Proposed sales-dev repository and dev.diedingdokter.co.za address. Verify private access, independent backend, test database and costs before publishing. Use fictional records. Leave www and sales production unchanged.
+- [ ] Prepare the portal as a reusable product for other businesses. Retain a common maintained core and make branding, document templates, permissions, workflows, pricing and integrations configurable per customer. Use staging to demonstrate a second fictional business. Verify separation of data, credentials and backups, and test upgrades without losing custom settings. Decide hosting and commercial terms later.
+Willem requested tracking only. Neither deployment nor commercial launch is approved by this entry. Review configuration boundaries as features are built.
