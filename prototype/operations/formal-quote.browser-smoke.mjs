@@ -149,6 +149,15 @@ test('browser: request, review, issue, print and accept a formal quotation',{tim
   await ap.getByText(/Supplier confirmed — release held/).waitFor();
   await ap.getByRole('button',{name:'Export private draft CSV'}).click();
   await ap.getByRole('link',{name:'Download V7_Supplier_PO_Drafts.csv'}).waitFor();
+  await ap.getByLabel('Current active supplier evidence').fill('Fixture active supplier checked');
+  await ap.getByLabel('Final stock, price and purchase authorisation evidence').fill('Fixture final Head Office approval');
+  await ap.getByLabel('Confirmed supplier freight (R)').fill('99');
+  await ap.getByLabel('Freight funding evidence (required if charged)').fill('Fixture reserve funding');
+  await ap.getByRole('button',{name:'Authorise purchase order'}).click();
+  await ap.getByText(/Purchase order authorised — not dispatched/).waitFor();
+  await ap.getByRole('button',{name:'Export authorised purchase order'}).click();
+  await ap.getByRole('link',{name:/Download DDD-PO-.*_Supplier_Schedule.csv/}).waitFor();
+  await ap.getByRole('link',{name:'Download V7_Supplier_PO_Releases.csv'}).waitFor();
   await ap.locator('#order-export').click();await ap.getByRole('link',{name:'Download V7_Payment_Allocations.csv'}).waitFor();
 
   const debit=ap.locator('#bank-list article').filter({hasText:'QA-DEBIT-1'});

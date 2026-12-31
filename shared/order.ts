@@ -14,3 +14,15 @@ export const orderRegisterHeaders=['Order reference','Approved quote reference',
 // Exactly the existing V7_Payment_Log inputs A:H; I remains its native eligibility formula.
 export const paymentLogHeaders=['Unique Capitec transaction ref','Order reference','Bank credit date','Cleared amount (R)','Reconciliation evidence ref','Verified by (Head Office)','Verification date','Reconciliation decision'] as const;
 export const receiptRegisterHeaders=['Receipt reference','Order reference','Invoice reference','Customer code','Credit date','Receipt date','Received amount (R)','Cumulative payment (R)','Outstanding after receipt (R)','Unique Capitec transaction ref','Reconciliation evidence ref','Verified by (Head Office)'] as const;
+
+// A separate Head Office authorization, never a payment or supplier dispatch.
+export const purchaseReleaseSchema=z.object({
+  id:z.uuid(),requestId:z.uuid(),expectedGoodsSubtotalCents:z.number().int().positive().max(100_000_000_000),
+  supplierFreightCents:z.number().int().nonnegative().max(100_000_000_000),
+  activeSupplierEvidence:z.string().trim().min(3).max(500),
+  releaseEvidence:z.string().trim().min(3).max(500),
+  freightFundingEvidence:z.string().trim().max(500),
+  confirmed:z.literal(true)
+}).strict().refine(p=>p.supplierFreightCents===0||p.freightFundingEvidence.length>=3,{message:'Positive freight requires funding evidence'});
+export const purchaseReleaseHeaders=['Purchase order reference','Supplier draft reference','Supplier code','Goods subtotal (R)','Confirmed supplier freight (R)','Supplier total (R)','Authorised by (Head Office)','Authorised at','Current supplier evidence','Final release evidence','Freight funding evidence','Dispatch status'] as const;
+export const supplierPurchaseHeaders=['Purchase order reference','Issue date','Supplier code','Row type','Supplier SKU','Quantity','Unit cost incl. VAT (R)','Amount (R)'] as const;
