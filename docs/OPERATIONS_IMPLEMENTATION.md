@@ -267,3 +267,7 @@ Based on 1b824c8. New revisions retain the preceding base reference with sequent
 ## 2027-01-01 — Accepted quote replacement
 
 Based on c3fa173. Explicit cancellation with reason, fresh linked number and new approvals. Receipts, supplier draft lines (including released orders) or tickets require Admin action. Preserve prior acceptance. Hold affected supplier batches and reconcile commitments manually. No automatic reversals. Development Quote Replacements sheets 729041 and 729042 guide review only. F6:F7 verified in both. Seven isolated SQLite linkage checks and syntax checks passed. Pending full type and integration tests, bank and mixed batch reconciliation, workbook protection, automation and browser tests. No production changes.
+
+## 2027-01-01 — Replacement regression checks
+
+Against f5c7fde. Paid order with labour tickets tested through explicit confirmation, associate refusal, Admin cancellation, replay rejection, old order and assignment blocks, fresh issue and acceptance, and unpaid replacement tickets. 24 local tests passed using available fixtures including the updated formal quote integration test. Not a full branch suite. Both development Quote Replacements tabs now have protected rows 1–5 and column F below. Still pending separate-account verification, workbook workflow enforcement, browser coverage, mixed supplier orders and financial reconciliation. No production change.
