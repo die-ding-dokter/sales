@@ -275,3 +275,7 @@ Against f5c7fde. Paid order with labour tickets tested through explicit confirma
 ## 2027-01-01 — Mixed supplier cancellation review
 
 Based on a336e43. Reproduced ORDER_CANCELLED blocking supplier preview. Keep the mixed batch held, show affected lines and dispatch date when recorded, and list historical receipts for cancelled orders in private preview. No automatic reversal or reallocation. Regression covers two orders, associate denial, retained receipt reference, other order access and blocked export. 24 available local tests passed, UI syntax checked. Pending browser and separate-account tests, settlement, batch resolution and restricted workbook automation. Workbook metadata did not independently confirm range protections. No production changes.
+
+## 2027-01-01 — Development replacement register checks
+
+Portal baseline 7e77fbe. Quote Replacements J6:J501 in Associate and M6:M501 in Head Office protected (717751841 and 2042260525). All 992 formula strings matched readback. Head Office N6:N501 records Approved or Declined. Temporary test sheet removed after checking eight synthetic Head Office cases with isolated reference ranges. No cross-workbook sync or enforcement. Separate associate account, settlement, browser and supplier resolution tests pending. Production unchanged.
