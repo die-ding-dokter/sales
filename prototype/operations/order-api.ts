@@ -41,6 +41,11 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
       amount_cents INTEGER NOT NULL CHECK(amount_cents>0),cumulative_cents INTEGER NOT NULL,outstanding_cents INTEGER NOT NULL CHECK(outstanding_cents>=0),
       evidence TEXT NOT NULL,verified_by TEXT NOT NULL REFERENCES users(id),created_at TEXT NOT NULL,UNIQUE(tenant_id,bank_key));
     CREATE TABLE IF NOT EXISTS ops_invoice_plans(order_id TEXT PRIMARY KEY REFERENCES ops_orders(id),tenant_id TEXT NOT NULL,lines_json TEXT NOT NULL,approved_by TEXT NOT NULL REFERENCES users(id),evidence TEXT NOT NULL,approved_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS ops_transfer_approvals(
+      tenant_id TEXT NOT NULL, receipt TEXT NOT NULL REFERENCES ops_receipts(reference),
+      invoice TEXT NOT NULL REFERENCES ops_orders(invoice_reference), amount_cents INTEGER NOT NULL CHECK(amount_cents>0),
+      consent TEXT NOT NULL, actor TEXT NOT NULL REFERENCES users(id), recorded_at TEXT NOT NULL,
+      PRIMARY KEY(tenant_id,receipt));
     CREATE TABLE IF NOT EXISTS ops_cancel_refunds(
       tenant_id TEXT NOT NULL, receipt_id TEXT NOT NULL REFERENCES ops_receipts(id),
       bank_key TEXT NOT NULL, amount_cents INTEGER NOT NULL CHECK(amount_cents>0),
@@ -323,7 +328,10 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
         if(trace.refunds.length)holds.push('Refund review');
         if(!trace.remainingCents)holds.push('No remaining balance');
         if(target&&o.nextStatus==='Accepted'&&amounts(target,receipts(target)).outstandingCents<=0)holds.push('Replacement already paid');
-        return {...trace,holds};
+        const approval=db.prepare('SELECT invoice,amount_cents,consent,actor,recorded_at FROM ops_transfer_approvals WHERE tenant_id=? AND receipt=?').get(tenant,r.reference);
+        const limit=target&&o.nextStatus==='Accepted'?Math.min(trace.remainingCents,amounts(target,receipts(target)).outstandingCents):0;
+        if(approval&&Number(approval.amount_cents)>limit)holds.push('Recheck approved amount');
+        return {...trace,holds,approval,limit,invoice:target?.invoice_reference};
       })}));
   }
   function supplierPreview(tenant:string){
@@ -410,6 +418,21 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
       if(path===prefix+'supplier-dispatch-export'){must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);return write(()=>exportSupplierDispatch(a,id));}
       if(path===prefix+'supplier-release-export'){must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);return write(()=>exportSupplierPO(a,id));}
       if(path===prefix+'supplier-draft-export'){must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);return write(()=>{const d=draftView(tenant,getDraft(tenant,id)),r=d.supplierConfirmation;return ok({draftCsv:csv([supplierDraftHeaders,...d.lines.map(l=>[d.reference,d.supplierCode,l.orderReference,l.invoiceReference,l.lineReference,l.supplierSku,l.quantity,rand(l.unitCostCents),rand(l.quantity*l.unitCostCents),d.status,d.supplierEvidence,d.createdBy,d.createdAt,r?.evidence??'',r?.confirmed_by??'',r?.confirmed_at??''])])});});}
+      if(path===prefix+'authorise-transfer'){
+        must(admin,'FORBIDDEN',403);
+        const p=z.object({receipt:z.string().min(1),invoice:z.string().min(1),amountCents:z.number().int().positive(),
+          consent:z.string().trim().min(3).max(400),confirmed:z.literal(true)}).strict().parse(payload);
+        return write(()=>{
+          const x=cancellationReview(tenant).flatMap(c=>c.receipts).find(r=>r.reference===p.receipt);
+          must(x&&x.invoice===p.invoice&&!x.holds.length&&!x.approval,'TRANSFER_HELD');
+          const prior=db.prepare('SELECT COALESCE(SUM(amount_cents),0) AS total FROM ops_transfer_approvals WHERE tenant_id=? AND invoice=?').get(tenant,p.invoice);
+          const target=db.prepare('SELECT * FROM ops_orders WHERE tenant_id=? AND invoice_reference=?').get(tenant,p.invoice) as OrderRow;
+          must(p.amountCents<=x.limit&&p.amountCents+Number(prior?.total)<=amounts(target,receipts(target)).outstandingCents,'TRANSFER_HELD');
+          db.prepare('INSERT INTO ops_transfer_approvals VALUES(?,?,?,?,?,?,?)').run(tenant,p.receipt,p.invoice,p.amountCents,p.consent,a.oid,now());
+          event(target,a,'transfer-authorised-not-posted');
+          return ok({authorised:true,posted:false},201);
+        });
+      }
       if(path===prefix+'record-refund'){
         must(admin,'FORBIDDEN',403);
         const p=z.object({receipt:z.string().min(1).max(120),transaction:z.string().trim().min(3).max(160),

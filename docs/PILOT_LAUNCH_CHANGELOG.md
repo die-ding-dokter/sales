@@ -47,3 +47,7 @@ Based on 80e9b63. Compare outgoing transaction reference and signed amount again
 ## 2027-01-01 — Historical receipt matching and transfer review
 
 Based on 5a1f3f9. Allow Head Office to match a late statement against an existing cancelled-order receipt only. Check tenant, bank key, date, amount and original order or invoice. No new receipt or credit posted. Private review flags invoice, bank, allocation, supplier, labour, refund and balance issues. No transfer authority inferred. Head Office Cancellation Refunds L2:L501 protected 222161282, 500 formulas verified by readback. 24 local tests passed, UI syntax checked. Pending transfer policy, workbook parity beyond refund holds, separate account and browser checks. No production changes.
+
+## 2027-01-01 — Provisional transfer authorisation policy
+
+Based on 2f150e4. Willem confirmed Head Office authorisation and recorded customer consent per transfer. Development API records actor, time, consent reference, original receipt, amount and linked replacement invoice. One approval per receipt for this pilot. No posting or funding. Revalidate holds and balances before any future posting. Head Office Credit Transfer Review 729048 has manual inputs and 500 protected formulas verified by readback. 24 local tests passed including invalid consent, role, invoice, amount, replay and unchanged paid balance. Pending revocation, posting, independent permission and browser checks. Production unchanged.
