@@ -35,7 +35,7 @@ const rand=(v:number)=>v/100;
 const read=(r:Row)=>r.snapshot_json?JSON.parse(r.snapshot_json) as Snapshot:null;
 const response=(r:Row)=>r.response_json?JSON.parse(r.response_json) as Decision:null;
 
-export function createFormalQuoteWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(fn:()=>T)=>T,origin:string,sendQuote?:Sender){
+export function createFormalQuoteWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(fn:()=>T)=>T,origin:string,sendQuote?:Sender,paid:(tenant:string,id:string)=>boolean=()=>false){
   db.exec(`
     CREATE TABLE IF NOT EXISTS ops_quotes(
       id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,proposal_id TEXT NOT NULL REFERENCES ops_proposals(id),
@@ -72,10 +72,23 @@ export function createFormalQuoteWorkflow(db:DatabaseSync,clock:()=>number,write
   const event=(r:Row,actor:string|null,kind:string,action:string)=>db.prepare('INSERT INTO ops_quote_events(tenant_id,quote_id,actor_id,actor_kind,action,at) VALUES(?,?,?,?,?,?)').run(r.tenant_id,r.id,actor,kind,action,now());
   const effectiveStatus=(r:Row)=>r.status==='Issued'&&read(r)!.quote.validUntil<today()?'Expired':r.status;
   const nextStep=(r:Row)=>({Requested:'Await Head Office approval',Issued:'Await customer decision',Accepted:'Await invoice and verified payment',Declined:'No order',Cancelled:'No order',Expired:'Request a fresh proposal and quote'}[effectiveStatus(r)]??'');
+  db.exec(`CREATE TABLE IF NOT EXISTS ops_quote_revisions(
+    previous TEXT PRIMARY KEY REFERENCES ops_quotes(id), replacement TEXT UNIQUE NOT NULL REFERENCES ops_quotes(id),
+    reason TEXT NOT NULL, editor TEXT NOT NULL, changed TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS ops_labour_tickets(
+    id TEXT PRIMARY KEY, quote_id TEXT NOT NULL REFERENCES ops_quotes(id), line_no INTEGER NOT NULL,
+    technician TEXT, equipment TEXT, version INTEGER NOT NULL, created TEXT NOT NULL, UNIQUE(quote_id,line_no));
+    CREATE TABLE IF NOT EXISTS ops_ticket_changes(
+    ticket TEXT NOT NULL REFERENCES ops_labour_tickets(id), version INTEGER NOT NULL, actor TEXT, at TEXT NOT NULL,
+    technician TEXT, equipment TEXT, PRIMARY KEY(ticket,version));`);
+  function checkTech(id:string|null){
+    if(id){const u=user(id);must(u?.status==='active'&&['associate','technician'].includes(u.role),'INVALID_TECHNICIAN');}
+  }
   function document(r:Row){
     const s=read(r);if(!s)return null;
     const q=s.quote;
     return {reference:r.reference,proposalReference:s.proposalReference,customerCode:s.customerCode,customerName:s.customerName,
+      labour:(q.labour??[]).map(({description,amountCents})=>({description,amountCents})),labourCents:q.labourCents??0,
       issuedDate:q.issuedDate,validUntil:q.validUntil,lines:q.lines.map(({privateReview,...safe})=>({...safe,lineReference:r.reference+'-L'+safe.lineNumber})),
       standardCents:q.standardCents,discountCents:q.discountCents,productTotalCents:q.productTotalCents,deliveryMode:q.deliveryMode,
       deliveryChargeCents:q.deliveryChargeCents,freeDelivery:q.freeDelivery,vatCents:0,totalCents:q.totalCents};
@@ -109,6 +122,7 @@ export function createFormalQuoteWorkflow(db:DatabaseSync,clock:()=>number,write
     if(rev.secondAssociateId){const u=user(rev.secondAssociateId);must(u?.role==='associate'&&u.status==='active','INVALID_ASSOCIATE');}
     const owner=user(r.owner_id);
     must(owner,'INVALID_ASSOCIATE');
+    for(const line of rev.labour??[])checkTech(line.technicianId);
     const q=calculateFormalQuote({selection:draft.lines,items,review:rev,today:today(),ownerId:r.owner_id,ownerIsAssociate:owner!.role==='associate',requestedWaiverCents:r.requested_waiver});
     // Product identity/specifications must not silently change under the same
     // sales code. A price-only change is shown explicitly in HO preview.
@@ -123,6 +137,15 @@ export function createFormalQuoteWorkflow(db:DatabaseSync,clock:()=>number,write
   function decide(r:Row,d:Decision){
     activeQuote(r);
     db.prepare("UPDATE ops_quotes SET status=?,version=version+1,response_json=?,token_digest=NULL,token_expires=NULL,delivery_status=CASE WHEN delivery_status IN ('sent','sending') THEN 'closed' ELSE delivery_status END WHERE id=?").run(d.decision,JSON.stringify(d),r.id);
+    if(d.decision==='Accepted'){
+      for(const [i,line] of (read(r)!.quote.labour??[]).entries()){
+        const id=randomUUID(),at=now();
+        const tech=line.technicianId&&user(line.technicianId)?.status==='active'?line.technicianId:null;
+        db.prepare('INSERT INTO ops_labour_tickets VALUES(?,?,?,?,NULL,1,?)').run(id,r.id,i+1,tech,at);
+        db.prepare('INSERT INTO ops_ticket_changes VALUES(?,1,?,?,?,NULL)').run(id,d.recordedBy,at,tech);
+        event(r,d.recordedBy,d.recordedBy?'staff':'customer-email','ticket-created:'+id);
+      }
+    }
     event(r,d.recordedBy,d.recordedBy?'staff':'customer-email','quote-'+d.decision.toLowerCase());
   }
   async function deliver(r:Row,actor:Actor){
@@ -175,12 +198,56 @@ export function createFormalQuoteWorkflow(db:DatabaseSync,clock:()=>number,write
           products:(db.prepare('SELECT item_json FROM ops_catalogue_items WHERE tenant_id=?').all(tenant) as {item_json:string}[]).map(x=>catalogueItemSchema.parse(JSON.parse(x.item_json))).filter(x=>draft.lines.some((l:{salesCode:string})=>l.salesCode.toUpperCase()===x.salesCode.toUpperCase())),
           associates:db.prepare("SELECT id,name FROM users WHERE role='associate' AND status='active' AND id<>? ORDER BY name").all(r.owner_id)
         }:null;
-        return ok({quote:r?view(r,actor):null,reviewContext:context,canRequestWaiver:p.owner_id===actor.oid&&user(actor.oid)?.role==='associate'});
+        const eligible= !r?db.prepare("SELECT id,reference,version FROM ops_quotes WHERE tenant_id=? AND assessment_id=? AND customer_id=? AND status='Issued'").all(tenant,p.assessment_id,p.customer_id):[];
+        const technicians=admin?db.prepare("SELECT id,name FROM users WHERE status='active' AND role IN ('associate','technician') ORDER BY name").all():[];
+        return ok({eligible,technicians,quote:r?view(r,actor):null,reviewContext:context,canRequestWaiver:p.owner_id===actor.oid&&user(actor.oid)?.role==='associate'});
       }
       if(path===prefix+'list'){
         const {id}=idSchema.parse(payload);customer(id,tenant);
         const rows=db.prepare('SELECT * FROM ops_quotes WHERE tenant_id=? AND customer_id=? ORDER BY rowid DESC LIMIT 51').all(tenant,id) as unknown as Row[];
         return ok({quotes:rows.slice(0,50).map(r=>view(r,actor)),more:rows.length>50});
+      }
+      if(path===prefix+'revise'){
+        const input=versionSchema.extend({proposalId:z.uuid(),reason:z.string().trim().min(1).max(400)}).strict().parse(payload);
+        return write(()=>{
+          const old=row(input.id,tenant),p=proposal(input.proposalId,tenant);
+          must(old.version===input.version,'STALE_QUOTE');activeQuote(old);
+          must(p.assessment_id===old.assessment_id&&p.customer_id===old.customer_id,'WRONG_CUSTOMER_OR_NEEDS');
+          checkCustomer(customer(old.customer_id,tenant),JSON.parse(p.snapshot_json).customerVersion,tenant);
+          must(!db.prepare('SELECT 1 FROM ops_quotes WHERE proposal_id=?').get(p.id),'PROPOSAL_ALREADY_QUOTED');
+          const id=randomUUID(),ref='DDD-Q-'+id.replaceAll('-','').toUpperCase();
+          db.prepare("UPDATE ops_quotes SET status='Cancelled',version=version+1,token_digest=NULL,token_expires=NULL,delivery_status='closed' WHERE id=?").run(old.id);
+          db.prepare("INSERT INTO ops_quotes(id,tenant_id,proposal_id,customer_id,assessment_id,owner_id,requested_by,reference,status,version,requested_waiver,requested_at) VALUES(?,?,?,?,?,?,?,?,'Requested',1,?,?)").run(id,tenant,p.id,p.customer_id,p.assessment_id,old.owner_id,actor.oid,ref,old.requested_waiver,now());
+          db.prepare('INSERT INTO ops_quote_revisions VALUES(?,?,?,?,?)').run(old.id,id,input.reason,actor.oid,now());
+          event(old,actor.oid,'staff','superseded-by:'+ref);
+          const replacement=row(id,tenant);event(replacement,actor.oid,'staff','revised-from:'+old.reference);
+          return ok({quote:view(replacement,actor)},201);
+        });
+      }
+      if(path===prefix+'tickets'){
+        const {id}=idSchema.parse(payload),r=row(id,tenant);
+        const items=db.prepare('SELECT * FROM ops_labour_tickets WHERE quote_id=? ORDER BY line_no').all(r.id);
+        const cleared=items.length>0&&paid(tenant,r.id);
+        return ok({tickets:items.map(t=>{
+          const l=read(r)!.quote.labour[Number(t.line_no)-1];
+          const ready=!l.needsEquipment||!!t.equipment;
+          const assigned=t.technician&&user(String(t.technician))?.status==='active';
+          return {id:t.id,version:t.version,description:l.description,technicianId:t.technician,
+            ...(admin?{equipment:t.equipment}:{}),paymentCleared:cleared,equipmentReady:ready,authorised:!!assigned&&cleared&&ready,
+            ...(admin||t.technician===actor.oid?{technicianCents:l.sla?Math.round(l.amountCents*0.6):l.amountCents}:{})};
+        })});
+      }
+      if(path===prefix+'assign-ticket'){
+        must(admin,'FORBIDDEN',403);
+        const p=versionSchema.extend({technicianId:z.uuid().nullable(),equipment:z.string().trim().min(1).max(300).nullable()}).strict().parse(payload);
+        return write(()=>{
+          const t=db.prepare('SELECT * FROM ops_labour_tickets WHERE id=?').get(p.id);
+          if(!t)throw new Rejected('NOT_FOUND',404);
+          const r=row(String(t.quote_id),tenant);must(t.version===p.version,'STALE_TICKET');checkTech(p.technicianId);
+          db.prepare('UPDATE ops_labour_tickets SET technician=?,equipment=?,version=version+1 WHERE id=?').run(p.technicianId,p.equipment,p.id);
+          db.prepare('INSERT INTO ops_ticket_changes VALUES(?,?,?,?,?,?)').run(p.id,p.version+1,actor.oid,now(),p.technicianId,p.equipment);
+          event(r,actor.oid,'staff','ticket-updated:'+p.id);return ok({version:p.version+1});
+        });
       }
       if(path===prefix+'request'){
         const {proposalId,waiverCents}=quoteRequestSchema.parse(payload);

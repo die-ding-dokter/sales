@@ -18,7 +18,7 @@ type Response={decision:string;date:string;channel:string;contact:string;evidenc
 type Customer={code:string;version:number;details_json:string};
 type OrderRow={id:string;tenant_id:string;quote_id:string;customer_id:string;owner_id:string;reference:string;invoice_reference:string;issue_date:string;accepted_date:string;created_by:string;version:number;snapshot_json:string};
 type ReceiptRow={id:string;tenant_id:string;order_id:string;reference:string;bank_reference:string;bank_key:string;credit_date:string;receipt_date:string;amount_cents:number;cumulative_cents:number;outstanding_cents:number;evidence:string;verified_by:string;created_at:string};
-type SafeInvoice={customerCode:string;customerName:string;customerVersion:number;billingAddress:string;quoteReference:string;lines:Array<{lineReference:string;salesCode:string;description:string;specification:string;condition:string;quantity:number;retailCents:number;lineCents:number}>;standardCents:number;discountCents:number;productTotalCents:number;deliveryMode:string;deliveryChargeCents:number;vatCents:0;totalCents:number};
+type SafeInvoice={labour?:Array<{description:string;amountCents:number}>;labourCents?:number;customerCode:string;customerName:string;customerVersion:number;billingAddress:string;quoteReference:string;lines:Array<{lineReference:string;salesCode:string;description:string;specification:string;condition:string;quantity:number;retailCents:number;lineCents:number}>;standardCents:number;discountCents:number;productTotalCents:number;deliveryMode:string;deliveryChargeCents:number;vatCents:0;totalCents:number};
 type Snapshot={invoice:SafeInvoice;lockedLandedCents:number;quoteApprovedBy:string;lockedLineRefs:string[]};
 class Rejected extends Error{constructor(public code:string,public status=409){super(code);}}
 function must(value:unknown,code:string,status=409):asserts value{if(!value)throw new Rejected(code,status);}
@@ -78,6 +78,7 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
       must(Number.isSafeInteger(minimumCents)&&minimumCents>0&&minimumCents<=l.lineCents,'QUOTE_SNAPSHOT_INVALID');
       return {lineReference:l.lineReference,component:'Hardware',description:l.description,standardCents:l.lineCents,minimumCents,netCents:l.lineCents};
     });
+    for(const [i,l] of (k.labour??[]).entries())result.push({lineReference:q.reference+'-S'+(i+1),component:'Labour',description:l.description,standardCents:l.amountCents,minimumCents:l.amountCents,netCents:l.amountCents});
     if(s.invoice.deliveryChargeCents>0)result.push({lineReference:o.invoice_reference+'-D',component:'Delivery',description:'Delivery',standardCents:s.invoice.deliveryChargeCents,minimumCents:s.invoice.deliveryChargeCents,netCents:s.invoice.deliveryChargeCents});
     return result;
   }
@@ -317,10 +318,10 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
     must(c&&c.code===s.customerCode&&c.version===s.customerVersion,'CUSTOMER_REVIEW_REQUIRED');
     must(!db.prepare("SELECT 1 FROM ops_customer_amendments WHERE tenant_id=? AND customer_id=? AND confirmation_status='pending'").get(q.tenant_id,q.customer_id),'CUSTOMER_REVIEW_REQUIRED');
     const k=s.quote;
-    must(Number.isSafeInteger(k.totalCents)&&k.totalCents>0&&k.vatCents===0&&k.totalCents===k.productTotalCents+k.deliveryChargeCents&&k.lines.length>0,'QUOTE_SNAPSHOT_INVALID');
+    must(Number.isSafeInteger(k.totalCents)&&k.totalCents>0&&k.vatCents===0&&k.totalCents===k.productTotalCents+k.deliveryChargeCents+(k.labourCents??0)&&k.lines.length>0,'QUOTE_SNAPSHOT_INVALID');
     const lines=k.lines.map(l=>({lineReference:q.reference+'-L'+l.lineNumber,salesCode:l.salesCode,description:l.description,specification:l.specification,condition:l.condition,quantity:l.quantity,retailCents:l.retailCents,lineCents:l.lineCents}));
     must(new Set(lines.map(l=>l.lineReference)).size===lines.length&&lines.every(l=>Number.isSafeInteger(l.quantity)&&l.quantity>0&&l.lineCents===l.quantity*l.retailCents)&&lines.reduce((n,l)=>n+l.lineCents,0)===k.standardCents&&k.standardCents-k.discountCents===k.productTotalCents,'QUOTE_SNAPSHOT_INVALID');
-    return {invoice:{customerCode:s.customerCode,customerName:s.customerName,customerVersion:s.customerVersion,billingAddress:String(JSON.parse(c.details_json).billingAddress??''),quoteReference:q.reference,lines,standardCents:k.standardCents,discountCents:k.discountCents,productTotalCents:k.productTotalCents,deliveryMode:k.deliveryMode,deliveryChargeCents:k.deliveryChargeCents,vatCents:0,totalCents:k.totalCents},lockedLandedCents:k.landedCents,quoteApprovedBy:q.approved_by,lockedLineRefs:lines.map(l=>l.lineReference)};
+    return {invoice:{labour:(k.labour??[]).map(({description,amountCents})=>({description,amountCents})),labourCents:k.labourCents??0,customerCode:s.customerCode,customerName:s.customerName,customerVersion:s.customerVersion,billingAddress:String(JSON.parse(c.details_json).billingAddress??''),quoteReference:q.reference,lines,standardCents:k.standardCents,discountCents:k.discountCents,productTotalCents:k.productTotalCents,deliveryMode:k.deliveryMode,deliveryChargeCents:k.deliveryChargeCents,vatCents:0,totalCents:k.totalCents},lockedLandedCents:k.landedCents,quoteApprovedBy:q.approved_by,lockedLineRefs:lines.map(l=>l.lineReference)};
   }
   function verifyCredit(a:Actor,p:z.infer<typeof receiptInputSchema>){
     const tenant=a.tid;
@@ -388,5 +389,11 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
       return ok({error:'NOT_FOUND'},404);
     }catch(e){if(e instanceof Rejected)return ok({error:e.code},e.status);if(e instanceof AllocationRuleError)return ok({error:e.message},409);if(e instanceof ZodError)return ok({error:'INVALID_ORDER_REQUEST'},400);throw e;}
   }
-  return {handle};
+  function paymentCleared(tenant:string,quoteId:string){
+    const order=db.prepare('SELECT * FROM ops_orders WHERE tenant_id=? AND quote_id=?').get(tenant,quoteId) as OrderRow|undefined;
+    if(!order)return false;
+    const rs=receipts(order);
+    return amounts(order,rs).cleared && rs.every(r=>reconciled(order,r));
+  }
+  return {handle,paymentCleared};
 }

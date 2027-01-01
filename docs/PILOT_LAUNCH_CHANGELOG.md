@@ -6,3 +6,11 @@ Previous restart flags were ignored by both committed launchers. Both now select
 ## 2027-01-01 — Development verification at 6ece677
 
 Customer, proposal and quote tests passed (10). Separate synthetic export check confirmed R6361 telephone acceptance by another associate with original ownership. Shared issued-quote revision remains unverified and no revision route was found. Payment allocation and formal quote suites passed (4 including overlapping integration coverage). Unallocated credit and unpaid separate freight hold purchasing. Development Sheets headers matched 69 quotation and 42 supplier draft, release and dispatch fields. No live writes or deployment. Pending workbook permissions and entry, partial backorder UI, private partial export, dispatch, receiving and bank reconciliation.
+
+## 2027-01-01 — Shared revisions and mixed labour pilot
+
+Development only, based on b201a60. Superseding an issued quote uses another proposal for the same assessment, cancels the previous decision link, preserves the initiator and requires fresh Head Office review. Check prior split terms during reissue. Accepted labour creates one tracked ticket per line. Work status is evaluated on read using a current assignment, full cleared order payment and required equipment evidence. Technician allocation is separate from the product pool. Regression coverage includes cross-associate revision, replay, SLA amounts, assignment permissions and removal of availability.
+
+Pending browser acceptance, technician roster and notifications, completion and payout posting, labour-only pricing, partial payments, revision split carry-forward, invoice rendering, CSV and Sheets parity and permission tests. Existing exports alone do not convey labour breakdown. No production deployment.
+
+46 automated tests passed. Type check passed.

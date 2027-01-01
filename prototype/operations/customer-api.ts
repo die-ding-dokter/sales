@@ -116,7 +116,7 @@ export function createCustomerApi({auth, path, clock=Date.now, confirmationOrigi
   let sales: ReturnType<typeof createSalesWorkflow>;
   try { sales=createSalesWorkflow(db,clock,write); } catch(error) { db.close(); throw error; }
   let quotes: ReturnType<typeof createFormalQuoteWorkflow>;
-  try { quotes=createFormalQuoteWorkflow(db,clock,write,confirmationOrigin,sendQuote); } catch(error) { db.close(); throw error; }
+  try { quotes=createFormalQuoteWorkflow(db,clock,write,confirmationOrigin,sendQuote,(tenant,id)=>orders.paymentCleared(tenant,id)); } catch(error) { db.close(); throw error; }
   let orders: ReturnType<typeof createOrderWorkflow>;
   try { orders=createOrderWorkflow(db,clock,write); } catch(error) { db.close(); throw error; }
   let receiving: ReturnType<typeof createReceivingWorkflow>;

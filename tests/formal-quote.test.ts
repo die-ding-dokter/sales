@@ -84,6 +84,51 @@ test('formal quote, order, invoice and receipt: private V7 calculations, authori
   assert.equal((await call('quotes/respond/decision',{token:token2,decision:'Accepted',contact:'Fixture customer'})).status,404);
   const man={id:ai.id,version:ai.version,decision:'Accepted',channel:'Telephone',contact:'Fixture customer',evidence:'fixture record',decisionDate:'2026-12-29'};
   assert.equal((await qcall('decision',man,two.token)).status,409);
+  let verifyPaid!:()=>Promise<void>;
+  // A second associate can revise without taking ownership or changing a waiver.
+  {
+    const src=await createProposal(), replacement=await createProposal(src.assessmentId);
+    const initial=(await qcall('request',{proposalId:src.id,waiverCents:0},one.token)).body.quote;
+    const issueTest=async (x:any,labour:any[])=>{
+      const review={...altBase,id:x.id,version:x.version,labour};
+      const preview=await qcall('preview',review);assert.equal(preview.status,200,JSON.stringify(preview.body));
+      return (await qcall('approve',{review,previewDigest:preview.body.previewDigest})).body.quote;
+    };
+    const old=await issueTest(initial,[]);
+    const change={id:old.id,version:old.version,proposalId:replacement.id,reason:'Include installation'};
+    assert.equal((await qcall('revise',{...change,ownerId:two.actor.id},two.token)).status,400);
+    const amended=await qcall('revise',change,two.token);assert.equal(amended.status,201,JSON.stringify(amended.body));
+    assert.equal((await qcall('revise',change,two.token)).status,409);
+    assert.equal((await qcall('for-proposal',{id:src.id})).body.quote.status,'Cancelled');
+    const labour=[{description:'Install',technicianId:two.actor.id,amountCents:50000,sla:false,needsEquipment:true},{description:'Support',technicianId:null,amountCents:10000,sla:true,needsEquipment:false}];
+    const updated=await issueTest(amended.body.quote,labour);
+    assert.equal(updated.ownerId,one.actor.id);assert.equal(updated.document.totalCents,old.document.totalCents+60000);
+    assert.equal(updated.privateSnapshot.quote.commissionPoolCents,old.privateSnapshot.quote.commissionPoolCents);
+    const query=async()=> (await qcall('tickets',{id:updated.id})).body.tickets;
+    assert.equal((await query()).length,0);
+    const decision={...man,id:updated.id,version:updated.version};
+    assert.equal((await qcall('decision',decision,two.token)).status,200);
+    assert.equal((await qcall('decision',decision,two.token)).status,409);
+    const items=await query();assert.equal(items.length,2);assert.equal(items[0].technicianCents,50000);assert.equal(items[1].technicianCents,6000);
+    assert.equal(items[1].technicianId,null);assert.equal(items[0].authorised,false);
+    const assignment={id:items[0].id,version:1,technicianId:two.actor.id,equipment:'Fixture ready'};
+    assert.equal((await qcall('assign-ticket',assignment,two.token)).status,403);
+    assert.equal((await qcall('assign-ticket',assignment)).status,200);
+    assert.equal((await query())[0].authorised,false);
+    verifyPaid=async()=>{
+    const action=(name:string,payload:unknown)=>call('orders/'+name,payload,admin.token);
+    const created=await action('issue',{quoteId:updated.id,quoteVersion:updated.version+1});
+    assert.equal(created.status,201,JSON.stringify(created.body));
+    const order=created.body.order;
+    assert.equal(order.invoice.totalCents,updated.document.totalCents);
+    const credit=await action('verify-credit',{id:order.id,version:order.version,bankReference:'QA LABOUR-001',creditDate:'2026-12-29',amountCents:order.invoice.totalCents,evidence:'fixture labour credit',confirmed:true});
+    assert.equal(credit.status,201,JSON.stringify(credit.body));
+    assert.equal((await query())[0].authorised,true);
+    assert.equal((await query())[1].authorised,false);
+    assert.equal((await qcall('assign-ticket',{...assignment,version:2,equipment:null})).status,200);
+    assert.equal((await query())[0].authorised,false);
+    };
+  }
   const p2=await createProposal();const q2=(await qcall('request',{proposalId:p2.id,waiverCents:0},two.token)).body.quote;
   const rev2={...altBase,id:q2.id,version:q2.version};
   const p2Preview=await qcall('preview',rev2);
@@ -388,6 +433,7 @@ test('formal quote, order, invoice and receipt: private V7 calculations, authori
   assert.doesNotMatch(ex.body.summaryCsv,/PRIVATE-LAP|fixture stock|fixture verified|customer@example/);assert.match(ex.body.linesCsv,/PRIVATE-LAP/);
   const events=(await qcall('audit',{})).body.entries;assert.ok(events.some((e:any)=>e.actorKind==='customer-email'&&e.action==='quote-accepted'));
   assert.equal((await qcall('audit',{},two.token)).status,403);
+  await verifyPaid();
   const p3=await createProposal();const q3=(await qcall('request',{proposalId:p3.id,waiverCents:0},one.token)).body.quote;
   const rev3={...altBase,id:q3.id,version:q3.version};
   const preview3=await qcall('preview',rev3);const qi3=(await qcall('approve',{review:rev3,previewDigest:preview3.body.previewDigest})).body.quote;

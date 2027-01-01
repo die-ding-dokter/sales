@@ -22,6 +22,7 @@ export const quoteReviewSchema=z.object({
   ownerWaiverCents:cents,secondAssociateId:z.uuid().nullable(),secondAllocationCents:cents,
   secondWaiverCents:cents,companyReductionCents:cents,
   deliveryMode:z.enum(['Collection','Courier']),deliveryChargeCents:cents,
+  labour:z.array(z.object({description:text(200),amountCents:cents.positive(),technicianId:z.uuid().nullable(),sla:z.boolean(),needsEquipment:z.boolean()}).strict()).max(30).optional(),
   approvalEvidence:text(500)
 }).strict();
 export type QuoteReview=z.infer<typeof quoteReviewSchema>;
@@ -79,9 +80,11 @@ export function calculateFormalQuote({selection,items,review,today,ownerId,owner
     ...(review.secondAssociateId?[{associateCode:review.secondAssociateId,commissionCents:review.secondAllocationCents,waiverCents:review.secondWaiverCents}]:[])];
   const amounts=quoteAmounts(standardCents,landedCents,allocations,review.companyReductionCents);
   check(review.deliveryMode==='Courier'&&!amounts.freeDelivery||review.deliveryChargeCents===0,'Collection or free-delivery quote cannot have a courier charge');
-  const totalCents=amounts.finalCents+review.deliveryChargeCents;
+  const labour=review.labour??[];
+  const labourCents=labour.reduce((sum,l)=>sum+l.amountCents,0);
+  const totalCents=amounts.finalCents+review.deliveryChargeCents+labourCents;
   check(Number.isSafeInteger(totalCents)&&totalCents>0,'Invalid quote total');
-  return {lines,standardCents,landedCents,reserveCents,commissionPoolCents,ownerAllocationCents,ownerWaiverCents:review.ownerWaiverCents,
+  return {labour,labourCents,lines,standardCents,landedCents,reserveCents,commissionPoolCents,ownerAllocationCents,ownerWaiverCents:review.ownerWaiverCents,
     secondAssociateId:review.secondAssociateId,secondAllocationCents:review.secondAllocationCents,secondWaiverCents:review.secondWaiverCents,companyReductionCents:review.companyReductionCents,
     payouts:amounts.payouts,retainedCents:amounts.retainedCents,productTotalCents:amounts.finalCents,discountCents:standardCents-amounts.finalCents,deliveryChargeCents:review.deliveryChargeCents,
     deliveryMode:review.deliveryMode,freeDelivery:review.deliveryMode==='Courier'&&amounts.freeDelivery,totalCents,vatCents:0,issuedDate:today,validUntil:quoteExpiry(today),approvalEvidence:review.approvalEvidence};
