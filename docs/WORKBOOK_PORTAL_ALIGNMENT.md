@@ -191,3 +191,7 @@ Pending browser acceptance, technician roster and notifications, completion and 
 ## 2027-01-01 — Issued quotation numbering
 
 Based on 1b824c8. New revisions retain the preceding base reference with sequential -R01, -R02 suffixes. Existing records remain unchanged. Each replacement needs fresh review and customer acceptance. Accepted orders remain locked. Isolated numbering check passed through R101. API regression assertion added, full suite and workbook parity pending. No production deployment.
+
+## 2027-01-01 — Accepted quote replacement
+
+Based on c3fa173. Explicit cancellation with reason, fresh linked number and new approvals. Receipts, supplier draft lines (including released orders) or tickets require Admin action. Preserve prior acceptance. Hold affected supplier batches and reconcile commitments manually. No automatic reversals. Development Quote Replacements sheets 729041 and 729042 guide review only. F6:F7 verified in both. Seven isolated SQLite linkage checks and syntax checks passed. Pending full type and integration tests, bank and mixed batch reconciliation, workbook protection, automation and browser tests. No production changes.

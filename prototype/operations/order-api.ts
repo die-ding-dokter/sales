@@ -53,7 +53,7 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
   `);
   const today=()=>businessDate(clock()),now=()=>new Date(clock()).toISOString();
   const quote=(id:string,tenant:string)=>{const q=db.prepare('SELECT * FROM ops_quotes WHERE id=? AND tenant_id=?').get(id,tenant) as QuoteRow|undefined;must(q,'NOT_FOUND',404);return q;};
-  const order=(id:string,tenant:string)=>{const o=db.prepare('SELECT * FROM ops_orders WHERE id=? AND tenant_id=?').get(id,tenant) as OrderRow|undefined;must(o,'NOT_FOUND',404);return o;};
+  const order=(id:string,tenant:string)=>{const o=db.prepare('SELECT * FROM ops_orders WHERE id=? AND tenant_id=?').get(id,tenant) as OrderRow|undefined;must(o,'NOT_FOUND',404);must(quote(o.quote_id,tenant).status==='Accepted','ORDER_CANCELLED');return o;};
   const byQuote=(id:string,tenant:string)=>db.prepare('SELECT * FROM ops_orders WHERE quote_id=? AND tenant_id=?').get(id,tenant) as OrderRow|undefined;
   const receipts=(o:OrderRow)=>db.prepare('SELECT * FROM ops_receipts WHERE tenant_id=? AND order_id=? ORDER BY rowid').all(o.tenant_id,o.id) as ReceiptRow[];
   const event=(o:OrderRow,a:Actor,action:string,receiptId:string|null=null)=>db.prepare('INSERT INTO ops_order_events(tenant_id,order_id,actor_id,action,receipt_id,at) VALUES(?,?,?,?,?,?)').run(o.tenant_id,o.id,a.oid,action,receiptId,now());
@@ -186,7 +186,9 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
     const held=lines.some(l=>!allocationView(order(l.order_id,tenant)).eligibleHardwareLineReferences.includes(l.line_reference));
     return {checks:history(tenant,d.id),id:d.id,reference:d.reference,supplierCode:d.supplier_code,supplierEvidence:d.supplier_evidence,createdBy:d.created_by,createdAt:d.created_at,lines:lines.map(l=>({orderReference:l.order_reference,invoiceReference:l.invoice_reference,lineReference:l.line_reference,supplierSku:l.supplier_sku,quantity:l.quantity,unitCostCents:l.unit_cost_cents})),goodsSubtotalCents:lines.reduce((n,l)=>n+l.quantity*l.unit_cost_cents,0),status:release?(held?(dispatch?'Dispatched — payment review required':'Authorised — payment review required'):dispatch?'Dispatched (manual evidence)':document?'PO document prepared — not dispatched':'Purchase order authorised — not dispatched'):held?'Payment review required':review?'Supplier confirmed — release held':'Draft — awaiting supplier confirmation',supplierConfirmation:review??null,release:release??null,document:document?{digest:document.digest,supplierEmail:readDocument(document).supplierEmail,preparedAt:document.prepared_at}:null,dispatch:dispatch?{date:dispatch.dispatch_date,channel:dispatch.channel,recordedAt:dispatch.recorded_at}:null,paymentReviewRequired:held,purchaseReleased:!!release};
   }
-  function getDraft(tenant:string,id:string){const d=db.prepare('SELECT * FROM ops_supplier_drafts WHERE tenant_id=? AND id=?').get(tenant,id) as Draft|undefined;must(d,'NOT_FOUND',404);return d;}
+  function getDraft(tenant:string,id:string){
+    must(!db.prepare("SELECT 1 FROM ops_supplier_draft_lines l JOIN ops_orders o ON o.id=l.order_id JOIN ops_quotes q ON q.id=o.quote_id WHERE l.tenant_id=? AND l.draft_id=? AND q.status='Cancelled'").get(tenant,id),'CANCELLED_ORDER_IN_DRAFT');
+    const d=db.prepare('SELECT * FROM ops_supplier_drafts WHERE tenant_id=? AND id=?').get(tenant,id) as Draft|undefined;must(d,'NOT_FOUND',404);return d;}
   function createSupplierDraft(a:Actor,p:z.infer<typeof draftSchema>){
     const prior=db.prepare('SELECT * FROM ops_supplier_drafts WHERE tenant_id=? AND request_id=?').get(a.tid,p.requestId) as Draft|undefined;
     if(prior){must(prior.supplier_code===p.supplierCode&&prior.supplier_evidence===p.supplierEvidence&&prior.created_by===a.oid&&JSON.stringify(draftLines(a.tid,prior.id).map(l=>l.line_reference).sort())===JSON.stringify([...p.lineReferences].sort()),'DRAFT_REQUEST_CONFLICT');return ok({draft:draftView(a.tid,prior)});}
@@ -290,7 +292,7 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
   // A private consolidation review. Reservations exclude already drafted quote lines.
   function supplierPreview(tenant:string){
     const groups=new Map<string,Array<{orderReference:string;invoiceReference:string;lineReference:string;supplierSku:string;quantity:number;lockedUnitCostCents:number}>>();
-    const orders=db.prepare('SELECT o.* FROM ops_orders o JOIN ops_invoice_plans p ON p.order_id=o.id AND p.tenant_id=o.tenant_id WHERE o.tenant_id=? ORDER BY o.reference').all(tenant) as OrderRow[];
+    const orders=db.prepare('SELECT o.* FROM ops_orders o JOIN ops_invoice_plans p ON p.order_id=o.id AND p.tenant_id=o.tenant_id WHERE o.tenant_id=? AND o.quote_id IN (SELECT id FROM ops_quotes WHERE status=\'Accepted\') ORDER BY o.reference').all(tenant) as OrderRow[];
     for(const o of orders){
       const eligible=allocationView(o).eligibleHardwareLineReferences;
       if(!eligible.length)continue;
@@ -337,7 +339,7 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
           const r=db.prepare('SELECT * FROM ops_receipts WHERE id=?').get(id) as ReceiptRow;
           return {body:{order:view(order(o.id,tenant),a),receipt:safeReceipt(o,r)},status:201};
   }
-  const bank=createBankWorkflow(db,clock,write,tenant=>(db.prepare('SELECT * FROM ops_orders WHERE tenant_id=?').all(tenant) as OrderRow[]).map(o=>({
+  const bank=createBankWorkflow(db,clock,write,tenant=>(db.prepare('SELECT * FROM ops_orders WHERE tenant_id=? AND quote_id IN (SELECT id FROM ops_quotes WHERE status=\'Accepted\')').all(tenant) as OrderRow[]).map(o=>({
     id:o.id,reference:o.reference,invoiceReference:o.invoice_reference,quoteReference:parse(o).invoice.quoteReference,version:o.version,acceptedDate:o.accepted_date,outstandingCents:amounts(o,receipts(o)).outstandingCents
   })),(a,p)=>verifyCredit(a,p).body);
   async function handle(path:string,a:Actor,payload:unknown){
@@ -349,7 +351,7 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
       if(path===prefix+'get'){const {id}=orderIdSchema.parse(payload);return ok({order:view(order(id,tenant),a)});}
       if(path===prefix+'issue'){
         must(admin,'FORBIDDEN',403);const p=orderIssueSchema.parse(payload);
-        return write(()=>{const q=quote(p.quoteId,tenant);const existing=byQuote(q.id,tenant);if(existing)return ok({order:view(existing,a)});
+        return write(()=>{const q=quote(p.quoteId,tenant);const existing=byQuote(q.id,tenant);if(existing)must(q.status==='Accepted','ORDER_CANCELLED');if(existing)return ok({order:view(existing,a)});
           must(q.version===p.quoteVersion,'STALE_QUOTE');const snapshot=issuedSnapshot(q),d=JSON.parse(q.response_json!) as Response,id=randomUUID();
           db.prepare('INSERT INTO ops_orders VALUES(?,?,?,?,?,?,?,?,?,?,1,?)').run(id,tenant,q.id,q.customer_id,q.owner_id,ref('O',id),ref('INV',id),today(),d.date,a.oid,JSON.stringify(snapshot));
           const o=order(id,tenant);event(o,a,'order-invoice-issued');return ok({order:view(o,a)},201);

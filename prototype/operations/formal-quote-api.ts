@@ -198,7 +198,7 @@ export function createFormalQuoteWorkflow(db:DatabaseSync,clock:()=>number,write
           products:(db.prepare('SELECT item_json FROM ops_catalogue_items WHERE tenant_id=?').all(tenant) as {item_json:string}[]).map(x=>catalogueItemSchema.parse(JSON.parse(x.item_json))).filter(x=>draft.lines.some((l:{salesCode:string})=>l.salesCode.toUpperCase()===x.salesCode.toUpperCase())),
           associates:db.prepare("SELECT id,name FROM users WHERE role='associate' AND status='active' AND id<>? ORDER BY name").all(r.owner_id)
         }:null;
-        const eligible= !r?db.prepare("SELECT id,reference,version FROM ops_quotes WHERE tenant_id=? AND assessment_id=? AND customer_id=? AND status='Issued'").all(tenant,p.assessment_id,p.customer_id):[];
+        const eligible= !r?db.prepare("SELECT id,reference,version,status FROM ops_quotes WHERE tenant_id=? AND assessment_id=? AND customer_id=? AND status IN ('Issued','Accepted')").all(tenant,p.assessment_id,p.customer_id):[];
         const technicians=admin?db.prepare("SELECT id,name FROM users WHERE status='active' AND role IN ('associate','technician') ORDER BY name").all():[];
         return ok({eligible,technicians,quote:r?view(r,actor):null,reviewContext:context,canRequestWaiver:p.owner_id===actor.oid&&user(actor.oid)?.role==='associate'});
       }
@@ -208,14 +208,23 @@ export function createFormalQuoteWorkflow(db:DatabaseSync,clock:()=>number,write
         return ok({quotes:rows.slice(0,50).map(r=>view(r,actor)),more:rows.length>50});
       }
       if(path===prefix+'revise'){
-        const input=versionSchema.extend({proposalId:z.uuid(),reason:z.string().trim().min(1).max(400)}).strict().parse(payload);
+        const input=versionSchema.extend({proposalId:z.uuid(),cancelAccepted:z.literal(true).optional(),reason:z.string().trim().min(1).max(400)}).strict().parse(payload);
         return write(()=>{
           const old=row(input.id,tenant),p=proposal(input.proposalId,tenant);
-          must(old.version===input.version,'STALE_QUOTE');activeQuote(old);
+          must(old.version===input.version,'STALE_QUOTE');const accepted=old.status==='Accepted';
+          if(accepted){
+            must(input.cancelAccepted===true,'EXPLICIT_CANCELLATION_REQUIRED');
+            const linked=db.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM ops_labour_tickets WHERE quote_id=?)
+              OR EXISTS(SELECT 1 FROM ops_orders o WHERE o.quote_id=? AND o.tenant_id=? AND
+                (EXISTS(SELECT 1 FROM ops_receipts r WHERE r.order_id=o.id)
+                OR EXISTS(SELECT 1 FROM ops_supplier_draft_lines l WHERE l.order_id=o.id)))`).get(old.id,old.id,tenant);
+            must(!linked||admin,'HEAD_OFFICE_REVIEW_REQUIRED',403);
+            event(old,actor.oid,'staff',linked?'head-office-cancellation-approved':'accepted-cancellation-confirmed');
+          }else activeQuote(old);
           must(p.assessment_id===old.assessment_id&&p.customer_id===old.customer_id,'WRONG_CUSTOMER_OR_NEEDS');
           checkCustomer(customer(old.customer_id,tenant),JSON.parse(p.snapshot_json).customerVersion,tenant);
           must(!db.prepare('SELECT 1 FROM ops_quotes WHERE proposal_id=?').get(p.id),'PROPOSAL_ALREADY_QUOTED');
-          const id=randomUUID(),ref=nextQuoteReference(old.reference);
+          const id=randomUUID(),ref=accepted?'DDD-Q-'+id.replaceAll('-','').toUpperCase():nextQuoteReference(old.reference);
           db.prepare("UPDATE ops_quotes SET status='Cancelled',version=version+1,token_digest=NULL,token_expires=NULL,delivery_status='closed' WHERE id=?").run(old.id);
           db.prepare("INSERT INTO ops_quotes(id,tenant_id,proposal_id,customer_id,assessment_id,owner_id,requested_by,reference,status,version,requested_waiver,requested_at) VALUES(?,?,?,?,?,?,?,?,'Requested',1,?,?)").run(id,tenant,p.id,p.customer_id,p.assessment_id,old.owner_id,actor.oid,ref,old.requested_waiver,now());
           db.prepare('INSERT INTO ops_quote_revisions VALUES(?,?,?,?,?)').run(old.id,id,input.reason,actor.oid,now());
@@ -227,7 +236,7 @@ export function createFormalQuoteWorkflow(db:DatabaseSync,clock:()=>number,write
       if(path===prefix+'tickets'){
         const {id}=idSchema.parse(payload),r=row(id,tenant);
         const items=db.prepare('SELECT * FROM ops_labour_tickets WHERE quote_id=? ORDER BY line_no').all(r.id);
-        const cleared=items.length>0&&paid(tenant,r.id);
+        const cleared=r.status==='Accepted'&&items.length>0&&paid(tenant,r.id);
         return ok({tickets:items.map(t=>{
           const l=read(r)!.quote.labour[Number(t.line_no)-1];
           const ready=!l.needsEquipment||!!t.equipment;
@@ -243,7 +252,7 @@ export function createFormalQuoteWorkflow(db:DatabaseSync,clock:()=>number,write
         return write(()=>{
           const t=db.prepare('SELECT * FROM ops_labour_tickets WHERE id=?').get(p.id);
           if(!t)throw new Rejected('NOT_FOUND',404);
-          const r=row(String(t.quote_id),tenant);must(t.version===p.version,'STALE_TICKET');checkTech(p.technicianId);
+          const r=row(String(t.quote_id),tenant);must(r.status==='Accepted','QUOTE_NOT_ACTIONABLE');must(t.version===p.version,'STALE_TICKET');checkTech(p.technicianId);
           db.prepare('UPDATE ops_labour_tickets SET technician=?,equipment=?,version=version+1 WHERE id=?').run(p.technicianId,p.equipment,p.id);
           db.prepare('INSERT INTO ops_ticket_changes VALUES(?,?,?,?,?,?)').run(p.id,p.version+1,actor.oid,now(),p.technicianId,p.equipment);
           event(r,actor.oid,'staff','ticket-updated:'+p.id);return ok({version:p.version+1});

@@ -51,12 +51,14 @@ export function createQuoteUI({call,onSessionError}){
     clear();quote=r.quote;context=r.reviewContext;
     if(!quote){
       if(r.eligible?.length){
-        const box=el('fieldset');box.id='revision-choice';box.append(el('legend','Replace an issued quotation'));
-        const src=field(box,'Existing quotation','select','',r.eligible.map(x=>x.reference));src.selectedIndex=0;
+        const box=el('fieldset');box.id='revision-choice';box.append(el('legend','Replace an issued or accepted quotation'));
+        const src=field(box,'Existing quotation','select','',r.eligible.map(x=>x.reference+" · "+x.status));src.selectedIndex=0;
         const reason=field(box,'Reason for revision','text');
         const btn=el('button','Withdraw selected quote and request revision');btn.type='button';
         btn.onclick=()=>run(async e=>{const original=r.eligible[src.selectedIndex];if(!reason.value.trim()){text('quote-message','Enter a revision reason.');return;}
-          await call('quotes/revise',{id:original.id,version:original.version,proposalId:proposal.id,reason:reason.value});if(e===epoch)await refresh(e);});
+          const accepted=original.status==='Accepted';
+          if(accepted&&!window.confirm('Cancel the accepted quotation and request a new one? Linked payments, supplier orders or tickets require Head Office approval. Confirm only after reviewing those commitments.'))return;
+          await call('quotes/revise',{...(accepted?{cancelAccepted:true}:{}),id:original.id,version:original.version,proposalId:proposal.id,reason:reason.value});if(e===epoch)await refresh(e);});
         box.append(btn);$('quote-request-form').append(box);
       }
 
