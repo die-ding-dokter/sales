@@ -14,3 +14,8 @@ Development only, based on b201a60. Superseding an issued quote uses another pro
 Pending browser acceptance, technician roster and notifications, completion and payout posting, labour-only pricing, partial payments, revision split carry-forward, invoice rendering, CSV and Sheets parity and permission tests. Existing exports alone do not convey labour breakdown. No production deployment.
 
 46 automated tests passed. Type check passed.
+
+
+## 2027-01-01 — Issued quotation numbering
+
+Based on 1b824c8. New revisions retain the preceding base reference with sequential -R01, -R02 suffixes. Existing records remain unchanged. Each replacement needs fresh review and customer acceptance. Accepted orders remain locked. Isolated numbering check passed through R101. API regression assertion added, full suite and workbook parity pending. No production deployment.

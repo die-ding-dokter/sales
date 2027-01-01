@@ -215,7 +215,7 @@ export function createFormalQuoteWorkflow(db:DatabaseSync,clock:()=>number,write
           must(p.assessment_id===old.assessment_id&&p.customer_id===old.customer_id,'WRONG_CUSTOMER_OR_NEEDS');
           checkCustomer(customer(old.customer_id,tenant),JSON.parse(p.snapshot_json).customerVersion,tenant);
           must(!db.prepare('SELECT 1 FROM ops_quotes WHERE proposal_id=?').get(p.id),'PROPOSAL_ALREADY_QUOTED');
-          const id=randomUUID(),ref='DDD-Q-'+id.replaceAll('-','').toUpperCase();
+          const id=randomUUID(),ref=nextQuoteReference(old.reference);
           db.prepare("UPDATE ops_quotes SET status='Cancelled',version=version+1,token_digest=NULL,token_expires=NULL,delivery_status='closed' WHERE id=?").run(old.id);
           db.prepare("INSERT INTO ops_quotes(id,tenant_id,proposal_id,customer_id,assessment_id,owner_id,requested_by,reference,status,version,requested_waiver,requested_at) VALUES(?,?,?,?,?,?,?,?,'Requested',1,?,?)").run(id,tenant,p.id,p.customer_id,p.assessment_id,old.owner_id,actor.oid,ref,old.requested_waiver,now());
           db.prepare('INSERT INTO ops_quote_revisions VALUES(?,?,?,?,?)').run(old.id,id,input.reason,actor.oid,now());
@@ -326,4 +326,11 @@ export function createFormalQuoteWorkflow(db:DatabaseSync,clock:()=>number,write
     }
   }
   return {handle,publicHandle};
+}
+
+function nextQuoteReference(reference: string) {
+  const match = /-R(\d+)$/.exec(reference);
+  const base = match ? reference.slice(0, match.index) : reference;
+  const revision = match ? Number(match[1]) + 1 : 1;
+  return base + '-R' + String(revision).padStart(2, '0');
 }

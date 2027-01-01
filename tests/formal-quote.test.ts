@@ -98,6 +98,7 @@ test('formal quote, order, invoice and receipt: private V7 calculations, authori
     const change={id:old.id,version:old.version,proposalId:replacement.id,reason:'Include installation'};
     assert.equal((await qcall('revise',{...change,ownerId:two.actor.id},two.token)).status,400);
     const amended=await qcall('revise',change,two.token);assert.equal(amended.status,201,JSON.stringify(amended.body));
+    assert.equal(amended.body.quote.reference,old.reference+'-R01');
     assert.equal((await qcall('revise',change,two.token)).status,409);
     assert.equal((await qcall('for-proposal',{id:src.id})).body.quote.status,'Cancelled');
     const labour=[{description:'Install',technicianId:two.actor.id,amountCents:50000,sla:false,needsEquipment:true},{description:'Support',technicianId:null,amountCents:10000,sla:true,needsEquipment:false}];
