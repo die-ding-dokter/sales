@@ -151,6 +151,22 @@ test('formal quote, order, invoice and receipt: private V7 calculations, authori
     const tickets=(await qcall('tickets',{id:next.id})).body.tickets;
     assert.equal(tickets.length,2);
     assert.equal(tickets[0].authorised,false);
+    const late=await bc('import',{kind:'Daily',month:'2026-12',source:'QA late cancellation',csv:statement('QA LABOUR-001,2026-12-29,'+order.invoiceReference+','+(order.invoice.totalCents/100).toFixed(2))});
+    assert.equal(late.status,201,JSON.stringify(late.body.error));
+    const item=(await bc('list',{month:'2026-12'})).body.items.find((x:any)=>x.bankReference==='QA LABOUR-001');
+    assert.equal(item.priorReceipt.orderReference,order.reference);
+    assert.equal((await bc('review',bankReview(item,'Match',other.reference))).status,409);
+    const match=bankReview(item,'Match',order.reference);
+    assert.equal((await bc('review',match,two.token)).status,403);
+    const historical=await bc('review',match);
+    assert.equal(historical.status,200,JSON.stringify(historical.body.error));
+    assert.equal(historical.body.item.receiptReference,item.priorReceipt.reference);
+    assert.equal((await bc('review',match)).status,409);
+    const cancelled=(await action('supplier-preview',{})).body.cancellations.find((x:any)=>x.order===order.reference);
+    assert.ok(cancelled.receipts[0].holds.includes('Labour review'));
+    assert.ok(!cancelled.receipts[0].holds.includes('Original bank match required'));
+    assert.equal((await action('get',{id:order.id})).status,409);
+    assert.equal((await qcall('tickets',{id:next.id})).body.tickets[0].authorised,false);
     };
   }
   const p2=await createProposal();const q2=(await qcall('request',{proposalId:p2.id,waiverCents:0},two.token)).body.quote;
@@ -494,6 +510,7 @@ test('formal quote, order, invoice and receipt: private V7 calculations, authori
   const savedTrace=(await oc('supplier-preview',{})).body.cancellations.find((x:any)=>x.order===other.reference);
   assert.equal(savedTrace.receipts[0].refunds.length,2);
   assert.equal(savedTrace.receipts[0].remainingCents,0);
+  for(const reason of ["Refund review","No remaining balance","Supplier commitments","Original allocation review"]) assert.ok(savedTrace.receipts[0].holds.includes(reason));
   assert.equal(savedTrace.receipts[0].refunds[0].bankCheck,'Debit agrees - review required');
   assert.equal(savedTrace.receipts[0].refunds[1].bankCheck,'Await bank import');
   const conflictImport=await bc('import',{kind:'Daily',month:'2026-12',source:'QA refund mismatch',csv:statement('Refund 102,2026-12-29,Wrong amount,-5.00')});

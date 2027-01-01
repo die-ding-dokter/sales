@@ -73,6 +73,7 @@ export function createOrderUI({call,onSessionError}){
       out.append(el('h4','Cancelled order '+c.order+' · '+c.invoice),el('p',c.original+' → '+c.replacement+' · Historical receipts only. Verify settlement separately.'));
       for(const x of c.receipts){
         out.append(el('p',x.reference+' · '+x.bankReference+' · '+money(x.amountCents)+' · Unrefunded '+money(x.remainingCents)));
+        out.append(el('p',x.holds.length?'Credit transfer held · '+x.holds.join(' · '):'Head Office review required. No credit transferred.'));
         for(const entry of x.refunds)out.append(el('p',entry.bank_key+' · '+money(entry.amount_cents)+' · '+entry.recorded_at+' · '+entry.evidence+' · '+entry.bankCheck+' · '+(entry.bankState||'')));
         if(!x.remainingCents)continue;
         const amount=input('Refund already paid (R)','number'),tx=input('Outgoing transaction ID'),proof=input('Refund evidence reference');

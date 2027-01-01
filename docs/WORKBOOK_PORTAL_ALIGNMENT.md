@@ -215,3 +215,7 @@ Based on 25bf587. Head Office records completed external refunds by cancelled re
 ## 2027-01-01 — Refund bank comparison
 
 Based on 80e9b63. Compare outgoing transaction reference and signed amount against staged bank rows on read. Reject known conflicts, flag later discrepancies, reserve refund keys against credit reuse. No automatic settlement. Development Cancellation Refunds K2:K501 protected 45821433 and 500 formula strings verified. Use stable bank references. Both development files unshared, separate account testing pending. 24 local tests passed including late mismatch. Browser, workbook data cases, account verification and transfer policy outstanding. No production changes.
+
+## 2027-01-01 — Historical receipt matching and transfer review
+
+Based on 5a1f3f9. Allow Head Office to match a late statement against an existing cancelled-order receipt only. Check tenant, bank key, date, amount and original order or invoice. No new receipt or credit posted. Private review flags invoice, bank, allocation, supplier, labour, refund and balance issues. No transfer authority inferred. Head Office Cancellation Refunds L2:L501 protected 222161282, 500 formulas verified by readback. 24 local tests passed, UI syntax checked. Pending transfer policy, workbook parity beyond refund holds, separate account and browser checks. No production changes.

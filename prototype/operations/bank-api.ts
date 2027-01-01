@@ -31,9 +31,10 @@ export function createBankWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(fn
  const existingReceipt=(tenant:string,key:string)=>db.prepare('SELECT reference,order_id,bank_key,credit_date,amount_cents FROM ops_receipts WHERE tenant_id=? AND bank_key=?').get(tenant,key) as Receipt|undefined;
  const items=(tenant:string,month:string)=>db.prepare('SELECT * FROM ops_bank_items WHERE tenant_id=? AND substr(credit_date,1,7)=? ORDER BY seq').all(tenant,month) as Item[];
  const batches=(tenant:string,month:string)=>db.prepare('SELECT * FROM ops_bank_batches WHERE tenant_id=? AND month=? ORDER BY rowid').all(tenant,month) as Batch[];
+ const cancelledOrder=(tenant:string,id:string)=>db.prepare("SELECT o.reference,o.invoice_reference FROM ops_orders o JOIN ops_quotes q ON q.id=o.quote_id AND q.tenant_id=o.tenant_id WHERE o.tenant_id=? AND o.id=? AND q.status='Cancelled'").get(tenant,id) as {reference:string;invoice_reference:string}|undefined;
  const suggestions=(x:Item,os:Order[])=>x.amount_cents>0?os.filter(o=>[o.reference,o.invoiceReference,o.quoteReference].some(v=>bankKey(v)===bankKey(x.payment_reference))):[];
  const view=(x:Item,os:Order[])=>{
-  const s=suggestions(x,os),prior=existingReceipt(x.tenant_id,x.bank_key),previousOrder=prior?os.find(o=>o.id===prior.order_id):undefined;
+  const s=suggestions(x,os),prior=existingReceipt(x.tenant_id,x.bank_key),previousOrder=prior?os.find(o=>o.id===prior.order_id)??cancelledOrder(x.tenant_id,prior.order_id):undefined;
   return {id:x.id,version:x.version,seq:x.seq,bankReference:x.bank_reference,date:x.credit_date,paymentReference:x.payment_reference,amountCents:x.amount_cents,batchId:x.batch_id,state:x.state,
    suggestedInvoice:s.length===1?s[0].invoiceReference:null,suggestedOrder:s.length===1?s[0].reference:null,suggestedOutstandingCents:s.length===1?s[0].outstandingCents:null,
    priorReceipt:prior?{reference:prior.reference,orderReference:previousOrder?.reference??null,consistent:prior.credit_date===x.credit_date&&prior.amount_cents===x.amount_cents}:null,
@@ -104,10 +105,18 @@ export function createBankWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(fn
      const os=orders(tenant),prior=existingReceipt(tenant,x.bank_key);
      if(p.action==='Match'){
       must(x.amount_cents>0,'CREDIT_REQUIRED');
+      const historical=prior&&cancelledOrder(tenant,prior.order_id);
+      if(prior&&historical){
+        must([historical.reference,historical.invoice_reference].some(ref=>bankKey(ref)===bankKey(p.orderReference))&&prior.credit_date===x.credit_date&&prior.amount_cents===x.amount_cents,'BANK_RECEIPT_CONFLICT');
+        receiptRef=prior.reference;
+        orderRef=historical.reference;
+      }else{
       const o=os.find(o=>bankKey(o.reference)===bankKey(p.orderReference)||bankKey(o.invoiceReference)===bankKey(p.orderReference));must(o,'ORDER_NOT_FOUND',404);
       if(prior){must(prior.order_id===o.id&&prior.credit_date===x.credit_date&&prior.amount_cents===x.amount_cents,'BANK_RECEIPT_CONFLICT');receiptRef=prior.reference;}
       else {must(x.credit_date>=o.acceptedDate&&x.amount_cents<=o.outstandingCents,'PAYMENT_EXCEPTION_REVIEW');const result=record(a,{id:o.id,version:o.version,bankReference:x.bank_reference,creditDate:x.credit_date,amountCents:x.amount_cents,evidence:'Bank import '+x.batch_id+'; '+p.evidence,confirmed:true});receiptRef=result.receipt.reference;}
-      orderRef=o.reference;state='Matched';
+      orderRef=o.reference;
+      }
+      state='Matched';
      }else if(p.action!=='Hold'){
       must(!prior,'BANK_RECEIPT_CONFLICT');
       must(p.action==='Non-sale credit'?x.amount_cents>0:x.amount_cents<0,'WRONG_TRANSACTION_SIGN');
@@ -122,3 +131,4 @@ export function createBankWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(fn
  }
  return {handle,hasStaged:(tenant:string,key:string)=>!!item(tenant,key)};
 }
+

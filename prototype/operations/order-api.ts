@@ -306,13 +306,25 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
       remainingCents:r.amount_cents-refunds.reduce((total,x)=>total+Number(x.amount_cents),0)};
   }
   function cancellationReview(tenant:string){
-    const rows=db.prepare(`SELECT o.*,q.reference AS original,n.reference AS replacement
+    const rows=db.prepare(`SELECT o.*,q.reference AS original,n.reference AS replacement,n.id AS nextId,n.status AS nextStatus
       FROM ops_orders o JOIN ops_quotes q ON q.id=o.quote_id AND q.tenant_id=o.tenant_id
       JOIN ops_quote_revisions v ON v.previous=q.id
       JOIN ops_quotes n ON n.id=v.replacement AND n.tenant_id=o.tenant_id
-      WHERE o.tenant_id=? AND q.status='Cancelled' ORDER BY o.rowid DESC`).all(tenant) as (OrderRow & {original:string;replacement:string})[];
+      WHERE o.tenant_id=? AND q.status='Cancelled' ORDER BY o.rowid DESC`).all(tenant) as (OrderRow & {original:string;replacement:string;nextId:string;nextStatus:string})[];
     return rows.map(o=>({order:o.reference,invoice:o.invoice_reference,original:o.original,replacement:o.replacement,
-      receipts:receipts(o).map(refundTrace)}));
+      receipts:receipts(o).map(r=>{
+        const trace=refundTrace(r),holds:string[]=[];
+        const target=byQuote(o.nextId,tenant);
+        if(o.nextStatus!=='Accepted'||!target||target.customer_id!==o.customer_id)holds.push('Accepted replacement invoice required');
+        if(!db.prepare('SELECT 1 FROM ops_bank_items WHERE tenant_id=? AND bank_key=?').get(tenant,r.bank_key)||!reconciled(o,r))holds.push('Original bank match required');
+        if(entries(o).some(e=>e.receipt_reference===r.reference))holds.push('Original allocation review');
+        if(db.prepare('SELECT 1 FROM ops_supplier_draft_lines WHERE tenant_id=? AND order_id=?').get(tenant,o.id))holds.push('Supplier commitments');
+        if(db.prepare('SELECT 1 FROM ops_labour_tickets WHERE quote_id=?').get(o.quote_id))holds.push('Labour review');
+        if(trace.refunds.length)holds.push('Refund review');
+        if(!trace.remainingCents)holds.push('No remaining balance');
+        if(target&&o.nextStatus==='Accepted'&&amounts(target,receipts(target)).outstandingCents<=0)holds.push('Replacement already paid');
+        return {...trace,holds};
+      })}));
   }
   function supplierPreview(tenant:string){
     const groups=new Map<string,Array<{orderReference:string;invoiceReference:string;lineReference:string;supplierSku:string;quantity:number;lockedUnitCostCents:number}>>();
