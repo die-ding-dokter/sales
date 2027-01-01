@@ -35,3 +35,7 @@ Based on a336e43. Reproduced ORDER_CANCELLED blocking supplier preview. Keep the
 ## 2027-01-01 — Development replacement register checks
 
 Portal baseline 7e77fbe. Quote Replacements J6:J501 in Associate and M6:M501 in Head Office protected (717751841 and 2042260525). All 992 formula strings matched readback. Head Office N6:N501 records Approved or Declined. Temporary test sheet removed after checking eight synthetic Head Office cases with isolated reference ranges. No cross-workbook sync or enforcement. Separate associate account, settlement, browser and supplier resolution tests pending. Production unchanged.
+
+## 2027-01-01 — External refund evidence
+
+Based on 25bf587. Head Office records completed external refunds by cancelled receipt and unique outgoing transaction. No money movement, automated bank matching, transfer or supplier release. One outgoing transaction per entry. Development Head Office Cancellation Refunds 729047 uses manual entries and protected I2:J501 (1655346052), 500 formula pairs read back. Never sum repeated receipt balances. 24 local tests passed including associate denial, active order refusal, duplicate, excess, partial, full and restart. UI syntax checked. Pending browser, separate account, workbook sync, bank verification, corrections and settlement policy. No production change.

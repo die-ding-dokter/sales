@@ -41,6 +41,11 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
       amount_cents INTEGER NOT NULL CHECK(amount_cents>0),cumulative_cents INTEGER NOT NULL,outstanding_cents INTEGER NOT NULL CHECK(outstanding_cents>=0),
       evidence TEXT NOT NULL,verified_by TEXT NOT NULL REFERENCES users(id),created_at TEXT NOT NULL,UNIQUE(tenant_id,bank_key));
     CREATE TABLE IF NOT EXISTS ops_invoice_plans(order_id TEXT PRIMARY KEY REFERENCES ops_orders(id),tenant_id TEXT NOT NULL,lines_json TEXT NOT NULL,approved_by TEXT NOT NULL REFERENCES users(id),evidence TEXT NOT NULL,approved_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS ops_cancel_refunds(
+      tenant_id TEXT NOT NULL, receipt_id TEXT NOT NULL REFERENCES ops_receipts(id),
+      bank_key TEXT NOT NULL, amount_cents INTEGER NOT NULL CHECK(amount_cents>0),
+      evidence TEXT NOT NULL, actor_id TEXT NOT NULL REFERENCES users(id), recorded_at TEXT NOT NULL,
+      PRIMARY KEY(tenant_id,bank_key));
     CREATE TABLE IF NOT EXISTS ops_receipt_allocations(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,order_id TEXT NOT NULL REFERENCES ops_orders(id),request_id TEXT NOT NULL,reference TEXT NOT NULL UNIQUE,receipt_reference TEXT NOT NULL REFERENCES ops_receipts(reference),line_reference TEXT NOT NULL,amount_cents INTEGER NOT NULL CHECK(amount_cents>0),actor_id TEXT NOT NULL REFERENCES users(id),evidence TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(tenant_id,request_id));
     CREATE TABLE IF NOT EXISTS ops_supplier_drafts(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,reference TEXT NOT NULL UNIQUE,request_id TEXT NOT NULL,supplier_code TEXT NOT NULL,supplier_evidence TEXT NOT NULL,created_by TEXT NOT NULL REFERENCES users(id),created_at TEXT NOT NULL,UNIQUE(tenant_id,request_id));
     CREATE TABLE IF NOT EXISTS ops_supplier_draft_lines(draft_id TEXT NOT NULL REFERENCES ops_supplier_drafts(id),tenant_id TEXT NOT NULL,order_id TEXT NOT NULL REFERENCES ops_orders(id),order_reference TEXT NOT NULL,invoice_reference TEXT NOT NULL,line_reference TEXT NOT NULL,supplier_sku TEXT NOT NULL,quantity INTEGER NOT NULL,unit_cost_cents INTEGER NOT NULL,PRIMARY KEY(tenant_id,line_reference));
@@ -291,6 +296,11 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
     return ok({supplierCsv,releaseCsv});
   }
   // A private consolidation review. Reservations exclude already drafted quote lines.
+  function refundTrace(r:ReceiptRow){
+    const refunds=db.prepare('SELECT bank_key,amount_cents,evidence,actor_id,recorded_at FROM ops_cancel_refunds WHERE tenant_id=? AND receipt_id=? ORDER BY rowid').all(r.tenant_id,r.id);
+    return {reference:r.reference,amountCents:r.amount_cents,bankReference:r.bank_reference,refunds,
+      remainingCents:r.amount_cents-refunds.reduce((total,x)=>total+Number(x.amount_cents),0)};
+  }
   function cancellationReview(tenant:string){
     const rows=db.prepare(`SELECT o.*,q.reference AS original,n.reference AS replacement
       FROM ops_orders o JOIN ops_quotes q ON q.id=o.quote_id AND q.tenant_id=o.tenant_id
@@ -298,7 +308,7 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
       JOIN ops_quotes n ON n.id=v.replacement AND n.tenant_id=o.tenant_id
       WHERE o.tenant_id=? AND q.status='Cancelled' ORDER BY o.rowid DESC`).all(tenant) as (OrderRow & {original:string;replacement:string})[];
     return rows.map(o=>({order:o.reference,invoice:o.invoice_reference,original:o.original,replacement:o.replacement,
-      receipts:receipts(o).map(r=>({reference:r.reference,amountCents:r.amount_cents,bankReference:r.bank_reference}))}));
+      receipts:receipts(o).map(refundTrace)}));
   }
   function supplierPreview(tenant:string){
     const groups=new Map<string,Array<{orderReference:string;invoiceReference:string;lineReference:string;supplierSku:string;quantity:number;lockedUnitCostCents:number}>>();
@@ -383,6 +393,23 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
       if(path===prefix+'supplier-dispatch-export'){must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);return write(()=>exportSupplierDispatch(a,id));}
       if(path===prefix+'supplier-release-export'){must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);return write(()=>exportSupplierPO(a,id));}
       if(path===prefix+'supplier-draft-export'){must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);return write(()=>{const d=draftView(tenant,getDraft(tenant,id)),r=d.supplierConfirmation;return ok({draftCsv:csv([supplierDraftHeaders,...d.lines.map(l=>[d.reference,d.supplierCode,l.orderReference,l.invoiceReference,l.lineReference,l.supplierSku,l.quantity,rand(l.unitCostCents),rand(l.quantity*l.unitCostCents),d.status,d.supplierEvidence,d.createdBy,d.createdAt,r?.evidence??'',r?.confirmed_by??'',r?.confirmed_at??''])])});});}
+      if(path===prefix+'record-refund'){
+        must(admin,'FORBIDDEN',403);
+        const p=z.object({receipt:z.string().min(1).max(120),transaction:z.string().trim().min(3).max(160),
+          amountCents:z.number().int().positive(),evidence:z.string().trim().min(3).max(400)}).strict().parse(payload);
+        return write(()=>{
+          const r=db.prepare('SELECT * FROM ops_receipts WHERE tenant_id=? AND reference=?').get(tenant,p.receipt) as ReceiptRow|undefined;
+          must(r,'NOT_FOUND',404);
+          const o=db.prepare('SELECT * FROM ops_orders WHERE tenant_id=? AND id=?').get(tenant,r.order_id) as OrderRow;
+          must(quote(o.quote_id,tenant).status==='Cancelled','CANCELLED_ORDER_REQUIRED');
+          const key=bankKey(p.transaction);
+          must(!db.prepare('SELECT 1 FROM ops_cancel_refunds WHERE tenant_id=? AND bank_key=?').get(tenant,key),'DUPLICATE_REFUND');
+          must(p.amountCents<=refundTrace(r).remainingCents,'REFUND_EXCEEDS_RECEIPT');
+          db.prepare('INSERT INTO ops_cancel_refunds VALUES(?,?,?,?,?,?,?)').run(tenant,r.id,key,p.amountCents,p.evidence,a.oid,now());
+          event(o,a,'external-refund-recorded',r.id);
+          return ok({receipt:refundTrace(r)},201);
+        });
+      }
       if(path===prefix+'supplier-preview'){must(admin,'FORBIDDEN',403);must(payload&&typeof payload==='object'&&!Array.isArray(payload)&&Object.keys(payload).length===0,'INVALID_ORDER_REQUEST',400);return ok({cancellations:cancellationReview(tenant),groups:supplierPreview(tenant),drafts:(db.prepare('SELECT * FROM ops_supplier_drafts WHERE tenant_id=? ORDER BY rowid DESC').all(tenant) as Draft[]).map(d=>draftView(tenant,d))});}
       if(path===prefix+'export'){
         must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);
