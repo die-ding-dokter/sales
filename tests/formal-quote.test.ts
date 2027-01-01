@@ -477,10 +477,16 @@ test('formal quote, order, invoice and receipt: private V7 calculations, authori
   assert.equal((await oc('record-refund',refund,two.token)).status,403);
   assert.equal((await oc('record-refund',{...refund,evidence:''})).status,400);
   assert.equal((await oc('record-refund',{...refund,receipt:current.allocation.receipts[0].reference})).status,409);
+  for(const transaction of ['QA DEBIT','QA NEW CREDIT']){
+    assert.equal((await oc('record-refund',{...refund,transaction})).body.error,'REFUND_BANK_CONFLICT');
+  }
   const refundResult=await oc('record-refund',refund);
   assert.equal(refundResult.status,201,JSON.stringify(refundResult.body));
   assert.equal(refundResult.body.receipt.remainingCents,trace.receipts[0].amountCents-1);
   assert.equal((await oc('record-refund',{...refund,transaction:' refund   101 '})).status,409);
+  assert.equal(refundResult.body.receipt.refunds[0].bankCheck,'Await bank import');
+  const debitImport=await bc('import',{kind:'Daily',month:'2026-12',source:'QA refund check',csv:statement('REFUND 101,2026-12-29,Customer refund,-0.01')});
+  assert.equal(debitImport.status,201,JSON.stringify(debitImport.body.error));
   const finalRefund={...refund,transaction:'Refund 102',amountCents:trace.receipts[0].amountCents};
   assert.equal((await oc('record-refund',finalRefund)).status,409);
   assert.equal((await oc('record-refund',{...finalRefund,amountCents:finalRefund.amountCents-1})).body.receipt.remainingCents,0);
@@ -488,6 +494,12 @@ test('formal quote, order, invoice and receipt: private V7 calculations, authori
   const savedTrace=(await oc('supplier-preview',{})).body.cancellations.find((x:any)=>x.order===other.reference);
   assert.equal(savedTrace.receipts[0].refunds.length,2);
   assert.equal(savedTrace.receipts[0].remainingCents,0);
+  assert.equal(savedTrace.receipts[0].refunds[0].bankCheck,'Debit agrees - review required');
+  assert.equal(savedTrace.receipts[0].refunds[1].bankCheck,'Await bank import');
+  const conflictImport=await bc('import',{kind:'Daily',month:'2026-12',source:'QA refund mismatch',csv:statement('Refund 102,2026-12-29,Wrong amount,-5.00')});
+  assert.equal(conflictImport.status,201);
+  const conflictTrace=(await oc('supplier-preview',{})).body.cancellations.find((x:any)=>x.order===other.reference);
+  assert.equal(conflictTrace.receipts[0].refunds[1].bankCheck,'Bank conflict');
   const p3=await createProposal();const q3=(await qcall('request',{proposalId:p3.id,waiverCents:0},one.token)).body.quote;
   const rev3={...altBase,id:q3.id,version:q3.version};
   const preview3=await qcall('preview',rev3);const qi3=(await qcall('approve',{review:rev3,previewDigest:preview3.body.previewDigest})).body.quote;

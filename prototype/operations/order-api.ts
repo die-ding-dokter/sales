@@ -297,7 +297,11 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
   }
   // A private consolidation review. Reservations exclude already drafted quote lines.
   function refundTrace(r:ReceiptRow){
-    const refunds=db.prepare('SELECT bank_key,amount_cents,evidence,actor_id,recorded_at FROM ops_cancel_refunds WHERE tenant_id=? AND receipt_id=? ORDER BY rowid').all(r.tenant_id,r.id);
+    const refunds=db.prepare(`SELECT f.bank_key,f.amount_cents,f.evidence,f.actor_id,f.recorded_at,b.credit_date AS bankDate,b.state AS bankState,
+      CASE WHEN b.id IS NULL THEN 'Await bank import' WHEN b.amount_cents<>-f.amount_cents THEN 'Bank conflict'
+      ELSE 'Debit agrees - review required' END AS bankCheck
+      FROM ops_cancel_refunds f LEFT JOIN ops_bank_items b ON b.tenant_id=f.tenant_id AND b.bank_key=f.bank_key
+      WHERE f.tenant_id=? AND f.receipt_id=? ORDER BY f.rowid`).all(r.tenant_id,r.id);
     return {reference:r.reference,amountCents:r.amount_cents,bankReference:r.bank_reference,refunds,
       remainingCents:r.amount_cents-refunds.reduce((total,x)=>total+Number(x.amount_cents),0)};
   }
@@ -348,6 +352,7 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
   function verifyCredit(a:Actor,p:z.infer<typeof receiptInputSchema>){
     const tenant=a.tid;
     const o=order(p.id,tenant),k=bankKey(p.bankReference);
+    must(!db.prepare('SELECT 1 FROM ops_cancel_refunds WHERE tenant_id=? AND bank_key=?').get(tenant,k),'REFUND_BANK_CONFLICT');
           const prior=db.prepare('SELECT * FROM ops_receipts WHERE tenant_id=? AND bank_key=?').get(tenant,k) as ReceiptRow|undefined;
           if(prior){must(prior.order_id===o.id&&prior.amount_cents===p.amountCents&&prior.credit_date===p.creditDate&&prior.evidence===p.evidence,'DUPLICATE_BANK_CREDIT');return {body:{order:view(o,a),receipt:safeReceipt(o,prior)},status:200};}
           must(o.version===p.version,'STALE_ORDER');must(p.creditDate>=o.accepted_date&&p.creditDate<=today(),'INVALID_CREDIT_DATE');
@@ -404,6 +409,8 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
           must(quote(o.quote_id,tenant).status==='Cancelled','CANCELLED_ORDER_REQUIRED');
           const key=bankKey(p.transaction);
           must(!db.prepare('SELECT 1 FROM ops_cancel_refunds WHERE tenant_id=? AND bank_key=?').get(tenant,key),'DUPLICATE_REFUND');
+          const debit=db.prepare('SELECT amount_cents FROM ops_bank_items WHERE tenant_id=? AND bank_key=?').get(tenant,key);
+          must((!debit||debit.amount_cents===-p.amountCents)&&!db.prepare('SELECT 1 FROM ops_receipts WHERE tenant_id=? AND bank_key=?').get(tenant,key),'REFUND_BANK_CONFLICT');
           must(p.amountCents<=refundTrace(r).remainingCents,'REFUND_EXCEEDS_RECEIPT');
           db.prepare('INSERT INTO ops_cancel_refunds VALUES(?,?,?,?,?,?,?)').run(tenant,r.id,key,p.amountCents,p.evidence,a.oid,now());
           event(o,a,'external-refund-recorded',r.id);

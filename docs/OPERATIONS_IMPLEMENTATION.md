@@ -283,3 +283,7 @@ Portal baseline 7e77fbe. Quote Replacements J6:J501 in Associate and M6:M501 in 
 ## 2027-01-01 — External refund evidence
 
 Based on 25bf587. Head Office records completed external refunds by cancelled receipt and unique outgoing transaction. No money movement, automated bank matching, transfer or supplier release. One outgoing transaction per entry. Development Head Office Cancellation Refunds 729047 uses manual entries and protected I2:J501 (1655346052), 500 formula pairs read back. Never sum repeated receipt balances. 24 local tests passed including associate denial, active order refusal, duplicate, excess, partial, full and restart. UI syntax checked. Pending browser, separate account, workbook sync, bank verification, corrections and settlement policy. No production change.
+
+## 2027-01-01 — Refund bank comparison
+
+Based on 80e9b63. Compare outgoing transaction reference and signed amount against staged bank rows on read. Reject known conflicts, flag later discrepancies, reserve refund keys against credit reuse. No automatic settlement. Development Cancellation Refunds K2:K501 protected 45821433 and 500 formula strings verified. Use stable bank references. Both development files unshared, separate account testing pending. 24 local tests passed including late mismatch. Browser, workbook data cases, account verification and transfer policy outstanding. No production changes.
