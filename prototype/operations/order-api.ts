@@ -183,8 +183,9 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
   function draftView(tenant:string,d:Draft){
     const lines=draftLines(tenant,d.id),review=db.prepare('SELECT confirmed_by,confirmed_at,evidence FROM ops_supplier_draft_reviews WHERE tenant_id=? AND draft_id=?').get(tenant,d.id);
     const release=releaseRow(tenant,d.id),document=documentRow(tenant,d.id),dispatch=dispatchRow(tenant,d.id);
-    const held=lines.some(l=>!allocationView(order(l.order_id,tenant)).eligibleHardwareLineReferences.includes(l.line_reference));
-    return {checks:history(tenant,d.id),id:d.id,reference:d.reference,supplierCode:d.supplier_code,supplierEvidence:d.supplier_evidence,createdBy:d.created_by,createdAt:d.created_at,lines:lines.map(l=>({orderReference:l.order_reference,invoiceReference:l.invoice_reference,lineReference:l.line_reference,supplierSku:l.supplier_sku,quantity:l.quantity,unitCostCents:l.unit_cost_cents})),goodsSubtotalCents:lines.reduce((n,l)=>n+l.quantity*l.unit_cost_cents,0),status:release?(held?(dispatch?'Dispatched — payment review required':'Authorised — payment review required'):dispatch?'Dispatched (manual evidence)':document?'PO document prepared — not dispatched':'Purchase order authorised — not dispatched'):held?'Payment review required':review?'Supplier confirmed — release held':'Draft — awaiting supplier confirmation',supplierConfirmation:review??null,release:release??null,document:document?{digest:document.digest,supplierEmail:readDocument(document).supplierEmail,preparedAt:document.prepared_at}:null,dispatch:dispatch?{date:dispatch.dispatch_date,channel:dispatch.channel,recordedAt:dispatch.recorded_at}:null,paymentReviewRequired:held,purchaseReleased:!!release};
+    const cancellationHold=!!db.prepare("SELECT 1 FROM ops_supplier_draft_lines l JOIN ops_orders o ON o.id=l.order_id JOIN ops_quotes q ON q.id=o.quote_id WHERE l.tenant_id=? AND l.draft_id=? AND q.status='Cancelled'").get(tenant,d.id);
+    const held=cancellationHold||lines.some(l=>!allocationView(order(l.order_id,tenant)).eligibleHardwareLineReferences.includes(l.line_reference));
+    return {cancellationHold,checks:history(tenant,d.id),id:d.id,reference:d.reference,supplierCode:d.supplier_code,supplierEvidence:d.supplier_evidence,createdBy:d.created_by,createdAt:d.created_at,lines:lines.map(l=>({orderReference:l.order_reference,invoiceReference:l.invoice_reference,lineReference:l.line_reference,supplierSku:l.supplier_sku,quantity:l.quantity,unitCostCents:l.unit_cost_cents})),goodsSubtotalCents:lines.reduce((n,l)=>n+l.quantity*l.unit_cost_cents,0),status:cancellationHold?'Cancellation review required':release?(held?(dispatch?'Dispatched — payment review required':'Authorised — payment review required'):dispatch?'Dispatched (manual evidence)':document?'PO document prepared — not dispatched':'Purchase order authorised — not dispatched'):held?'Payment review required':review?'Supplier confirmed — release held':'Draft — awaiting supplier confirmation',supplierConfirmation:review??null,release:release??null,document:document?{digest:document.digest,supplierEmail:readDocument(document).supplierEmail,preparedAt:document.prepared_at}:null,dispatch:dispatch?{date:dispatch.dispatch_date,channel:dispatch.channel,recordedAt:dispatch.recorded_at}:null,paymentReviewRequired:held,purchaseReleased:!!release};
   }
   function getDraft(tenant:string,id:string){
     must(!db.prepare("SELECT 1 FROM ops_supplier_draft_lines l JOIN ops_orders o ON o.id=l.order_id JOIN ops_quotes q ON q.id=o.quote_id WHERE l.tenant_id=? AND l.draft_id=? AND q.status='Cancelled'").get(tenant,id),'CANCELLED_ORDER_IN_DRAFT');
@@ -290,6 +291,15 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
     return ok({supplierCsv,releaseCsv});
   }
   // A private consolidation review. Reservations exclude already drafted quote lines.
+  function cancellationReview(tenant:string){
+    const rows=db.prepare(`SELECT o.*,q.reference AS original,n.reference AS replacement
+      FROM ops_orders o JOIN ops_quotes q ON q.id=o.quote_id AND q.tenant_id=o.tenant_id
+      JOIN ops_quote_revisions v ON v.previous=q.id
+      JOIN ops_quotes n ON n.id=v.replacement AND n.tenant_id=o.tenant_id
+      WHERE o.tenant_id=? AND q.status='Cancelled' ORDER BY o.rowid DESC`).all(tenant) as (OrderRow & {original:string;replacement:string})[];
+    return rows.map(o=>({order:o.reference,invoice:o.invoice_reference,original:o.original,replacement:o.replacement,
+      receipts:receipts(o).map(r=>({reference:r.reference,amountCents:r.amount_cents,bankReference:r.bank_reference}))}));
+  }
   function supplierPreview(tenant:string){
     const groups=new Map<string,Array<{orderReference:string;invoiceReference:string;lineReference:string;supplierSku:string;quantity:number;lockedUnitCostCents:number}>>();
     const orders=db.prepare('SELECT o.* FROM ops_orders o JOIN ops_invoice_plans p ON p.order_id=o.id AND p.tenant_id=o.tenant_id WHERE o.tenant_id=? AND o.quote_id IN (SELECT id FROM ops_quotes WHERE status=\'Accepted\') ORDER BY o.reference').all(tenant) as OrderRow[];
@@ -373,7 +383,7 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
       if(path===prefix+'supplier-dispatch-export'){must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);return write(()=>exportSupplierDispatch(a,id));}
       if(path===prefix+'supplier-release-export'){must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);return write(()=>exportSupplierPO(a,id));}
       if(path===prefix+'supplier-draft-export'){must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);return write(()=>{const d=draftView(tenant,getDraft(tenant,id)),r=d.supplierConfirmation;return ok({draftCsv:csv([supplierDraftHeaders,...d.lines.map(l=>[d.reference,d.supplierCode,l.orderReference,l.invoiceReference,l.lineReference,l.supplierSku,l.quantity,rand(l.unitCostCents),rand(l.quantity*l.unitCostCents),d.status,d.supplierEvidence,d.createdBy,d.createdAt,r?.evidence??'',r?.confirmed_by??'',r?.confirmed_at??''])])});});}
-      if(path===prefix+'supplier-preview'){must(admin,'FORBIDDEN',403);must(payload&&typeof payload==='object'&&!Array.isArray(payload)&&Object.keys(payload).length===0,'INVALID_ORDER_REQUEST',400);return ok({groups:supplierPreview(tenant),drafts:(db.prepare('SELECT * FROM ops_supplier_drafts WHERE tenant_id=? ORDER BY rowid DESC').all(tenant) as Draft[]).map(d=>draftView(tenant,d))});}
+      if(path===prefix+'supplier-preview'){must(admin,'FORBIDDEN',403);must(payload&&typeof payload==='object'&&!Array.isArray(payload)&&Object.keys(payload).length===0,'INVALID_ORDER_REQUEST',400);return ok({cancellations:cancellationReview(tenant),groups:supplierPreview(tenant),drafts:(db.prepare('SELECT * FROM ops_supplier_drafts WHERE tenant_id=? ORDER BY rowid DESC').all(tenant) as Draft[]).map(d=>draftView(tenant,d))});}
       if(path===prefix+'export'){
         must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);
         return write(()=>{const o=order(id,tenant),s=parse(o),rs=receipts(o),v=view(o,a);
@@ -399,3 +409,4 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
   }
   return {handle,paymentCleared};
 }
+

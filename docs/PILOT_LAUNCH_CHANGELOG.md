@@ -27,3 +27,7 @@ Based on c3fa173. Explicit cancellation with reason, fresh linked number and new
 ## 2027-01-01 — Replacement regression checks
 
 Against f5c7fde. Paid order with labour tickets tested through explicit confirmation, associate refusal, Admin cancellation, replay rejection, old order and assignment blocks, fresh issue and acceptance, and unpaid replacement tickets. 24 local tests passed using available fixtures including the updated formal quote integration test. Not a full branch suite. Both development Quote Replacements tabs now have protected rows 1–5 and column F below. Still pending separate-account verification, workbook workflow enforcement, browser coverage, mixed supplier orders and financial reconciliation. No production change.
+
+## 2027-01-01 — Mixed supplier cancellation review
+
+Based on a336e43. Reproduced ORDER_CANCELLED blocking supplier preview. Keep the mixed batch held, show affected lines and dispatch date when recorded, and list historical receipts for cancelled orders in private preview. No automatic reversal or reallocation. Regression covers two orders, associate denial, retained receipt reference, other order access and blocked export. 24 available local tests passed, UI syntax checked. Pending browser and separate-account tests, settlement, batch resolution and restricted workbook automation. Workbook metadata did not independently confirm range protections. No production changes.

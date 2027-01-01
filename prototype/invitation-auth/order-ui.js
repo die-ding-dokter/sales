@@ -69,6 +69,10 @@ export function createOrderUI({call,onSessionError}){
   async function showSuppliers(e){
     const r=await call('orders/supplier-preview',{});if(e!==epoch)return;if(poPrint){poPrint=null;show('order-document',false);$('order-document-content').replaceChildren();}const out=$('allocation-supplier-results');out.replaceChildren(el('p','Private review only. Head Office must verify active supplier and actual quantities and prices, then authorise separately. No PO is automatically sent or paid.'));
     const input=(label,type='text')=>{const wrapper=el('label',label),field=el('input');field.type=type;field.required=true;wrapper.append(field);return {wrapper,field};};
+    for(const c of r.cancellations||[]){
+      out.append(el('h4','Cancelled order '+c.order+' · '+c.invoice),el('p',c.original+' → '+c.replacement+' · Historical receipts only. Verify settlement separately.'));
+      for(const x of c.receipts)out.append(el('p',x.reference+' · '+x.bankReference+' · '+money(x.amountCents)));
+    }
     if(!r.groups.length)out.append(el('p','No unreserved eligible hardware lines.'));
     for(const g of r.groups){const panel=el('section');panel.className='panel';panel.append(el('h4',g.supplierCode+' · '+money(g.goodsSubtotalCents)));
       const checks=[];for(const l of g.lines){const label=el('label'),check=el('input');check.type='checkbox';check.checked=true;check.className='inline-check';label.append(check,document.createTextNode(l.supplierSku+' × '+l.quantity+' · '+l.orderReference));panel.append(label);checks.push([check,l]);}
@@ -83,6 +87,13 @@ export function createOrderUI({call,onSessionError}){
       });
       const act=(title,fn)=>{const button=el('button',title);button.type='button';button.onclick=fn;panel.append(button);};
       const amount=f=>Math.round(Number(f.field.value)*100);
+      if(d.cancellationHold){
+        for(const line of d.lines)panel.append(el('p',line.orderReference+' · '+line.invoiceReference+' · '+line.lineReference));
+        if(d.dispatch)panel.append(el('p','Dispatch already recorded on '+d.dispatch.date));
+        panel.append(el('p','Batch held. Check supplier commitments and all affected orders before further action.'));
+        out.append(panel);
+        continue;
+      }
       if(!d.supplierConfirmation&&!d.release&&!past.length&&!d.paymentReviewRequired){
         const sent=input('Submission evidence (email or cart reference)');
         panel.append(el('h4','Item-level payment review'),sent.wrapper);
@@ -180,3 +191,4 @@ export function createOrderUI({call,onSessionError}){
   $('order-print').onclick=()=>{if(poPrint){const id=poPrint;show('order-document',false);$('order-document-content').replaceChildren();run(async e=>{const result=await call('orders/supplier-document-get',{id});if(e===epoch){supplierDocument(id,result);printCurrent();}});}else printCurrent();};
   return {reset,open};
 }
+

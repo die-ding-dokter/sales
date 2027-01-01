@@ -458,6 +458,21 @@ test('formal quote, order, invoice and receipt: private V7 calculations, authori
   const events=(await qcall('audit',{})).body.entries;assert.ok(events.some((e:any)=>e.actorKind==='customer-email'&&e.action==='quote-accepted'));
   assert.equal((await qcall('audit',{},two.token)).status,403);
   await verifyPaid();
+  const substitute=await createProposal(p.assessmentId);
+  const replacePaid={id:q.id,version:customerAccepted.version,proposalId:substitute.id,cancelAccepted:true,reason:'Mixed supplier cancellation test'};
+  assert.equal((await qcall('revise',replacePaid,two.token)).status,403);
+  const changed=await qcall('revise',replacePaid);
+  assert.equal(changed.status,201,JSON.stringify(changed.body));
+  const mixedReview=await oc('supplier-preview',{});
+  assert.equal(mixedReview.status,200,JSON.stringify(mixedReview.body.error));
+  assert.equal((await oc('supplier-preview',{},two.token)).status,403);
+  assert.equal((await oc('supplier-release-export',{id:draft.id})).status,409);
+  assert.equal((await oc('get',{id:o.id})).status,200);
+  assert.ok(mixedReview.body.drafts.find((d:any)=>d.id===draft.id).cancellationHold);
+  const trace=mixedReview.body.cancellations.find((x:any)=>x.order===other.reference);
+  assert.equal(trace.replacement,changed.body.quote.reference);
+  assert.ok(trace.receipts.some((x:any)=>x.reference===so.allocation.receipts[0].reference));
+  assert.ok(trace.receipts.every((x:any)=>x.amountCents>0));
   const p3=await createProposal();const q3=(await qcall('request',{proposalId:p3.id,waiverCents:0},one.token)).body.quote;
   const rev3={...altBase,id:q3.id,version:q3.version};
   const preview3=await qcall('preview',rev3);const qi3=(await qcall('approve',{review:rev3,previewDigest:preview3.body.previewDigest})).body.quote;
@@ -475,3 +490,4 @@ test('formal quote, order, invoice and receipt: private V7 calculations, authori
   assert.equal((await qcall('decision',{...man,id:q3.id,version:expired.version,decisionDate:'2027-01-05'},freshAdmin.token)).status,409);
   db.close();
 });
+
