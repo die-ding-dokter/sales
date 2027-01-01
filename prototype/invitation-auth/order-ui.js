@@ -44,7 +44,7 @@ export function createOrderUI({call,onSessionError}){
     show('order-issue',admin&&!o);show('order-invoice',!!o);show('order-export',admin&&!!o);show('order-credit-form',admin&&!!o&&o.outstandingCents>0);
     renderAllocation(o);
     if(!o){set('order-status','Accepted quote — awaiting Head Office invoice.');return;}
-    set('order-status',o.reference+' · '+o.invoiceReference+' · '+o.paymentStatus+' — verified '+money(o.verifiedCents)+' / outstanding '+money(o.outstandingCents)+' · '+o.nextStep);
+    set('order-status',o.reference+' · '+o.invoiceReference+' · '+o.paymentStatus+' — verified '+money(o.verifiedCents)+(o.transferredCents?' (includes transferred credit '+money(o.transferredCents)+')':'')+' / outstanding '+money(o.outstandingCents)+' · '+o.nextStep);
     $('order-credit-date').value=today();$('order-credit-amount').max=String(o.outstandingCents/100);
     for(const r of o.receipts){const b=el('button','View receipt '+r.reference+' · '+money(r.amountCents));b.type='button';b.className='secondary';b.onclick=()=>{if(!busy)receipt(r);};$('order-receipts').append(b);}
   }
@@ -72,9 +72,19 @@ export function createOrderUI({call,onSessionError}){
     for(const c of r.cancellations||[]){
       out.append(el('h4','Cancelled order '+c.order+' · '+c.invoice),el('p',c.original+' → '+c.replacement+' · Historical receipts only. Verify settlement separately.'));
       for(const x of c.receipts){
-        out.append(el('p',x.reference+' · '+x.bankReference+' · '+money(x.amountCents)+' · Unrefunded '+money(x.remainingCents)));
-        out.append(el('p',x.holds.length?'Credit transfer held · '+x.holds.join(' · '):'Head Office review required. No credit transferred.'));
-        if(x.approval)out.append(el('p','Recorded approval only · '+money(x.approval.amount_cents)+' · '+x.approval.invoice+' · '+x.approval.recorded_at+' · No funds applied'));
+        out.append(el('p',x.reference+' · '+x.bankReference+' · '+money(x.amountCents)+' · Remaining on original receipt '+money(x.remainingCents)));
+        if(!x.posted)out.append(el('p',x.holds.length?'Credit transfer held · '+x.holds.join(' · '):'Head Office review required. No credit transferred.'));
+        if(x.posted)out.append(el('p','Applied '+money(x.posted.amount_cents)+' to '+x.invoice+' · '+x.posted.posted_at));
+        else if(x.approval)out.append(el('p','Recorded approval only · '+money(x.approval.amount_cents)+' · '+x.approval.invoice+' · '+x.approval.recorded_at+' · No funds applied'));
+        if(x.approval&&!x.posted&&!x.holds.length){
+          const post=el('button','Apply authorised credit');post.type='button';
+          post.onclick=()=>run(async id=>{
+            if(!confirm('Apply '+money(x.approval.amount_cents)+' from '+x.reference+' to '+x.invoice+'? Check consent '+x.approval.consent+'. Reversal is unavailable.'))return;
+            await call('orders/post-transfer',{receipt:x.reference,invoice:x.invoice,amountCents:x.approval.amount_cents,confirmed:true});
+            if(id===epoch)await showSuppliers(id);
+          });
+          out.append(post);
+        }
         if(!x.holds.length&&!x.approval&&x.invoice){
           const value=input('Amount for '+x.invoice+' (R)','number'),consent=input('Customer consent evidence reference for this transfer');
           Object.assign(value.field,{min:'0.01',max:String(x.limit/100),step:'0.01'});

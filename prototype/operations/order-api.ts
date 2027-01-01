@@ -46,6 +46,10 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
       invoice TEXT NOT NULL REFERENCES ops_orders(invoice_reference), amount_cents INTEGER NOT NULL CHECK(amount_cents>0),
       consent TEXT NOT NULL, actor TEXT NOT NULL REFERENCES users(id), recorded_at TEXT NOT NULL,
       PRIMARY KEY(tenant_id,receipt));
+    CREATE TABLE IF NOT EXISTS ops_transfer_posts(
+      tenant_id TEXT NOT NULL, receipt TEXT NOT NULL, target_id TEXT NOT NULL REFERENCES ops_orders(id),
+      posted_by TEXT NOT NULL REFERENCES users(id), posted_at TEXT NOT NULL,
+      PRIMARY KEY(tenant_id,receipt), FOREIGN KEY(tenant_id,receipt) REFERENCES ops_transfer_approvals(tenant_id,receipt));
     CREATE TABLE IF NOT EXISTS ops_cancel_refunds(
       tenant_id TEXT NOT NULL, receipt_id TEXT NOT NULL REFERENCES ops_receipts(id),
       bank_key TEXT NOT NULL, amount_cents INTEGER NOT NULL CHECK(amount_cents>0),
@@ -67,10 +71,26 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
   const byQuote=(id:string,tenant:string)=>db.prepare('SELECT * FROM ops_orders WHERE quote_id=? AND tenant_id=?').get(id,tenant) as OrderRow|undefined;
   const receipts=(o:OrderRow)=>db.prepare('SELECT * FROM ops_receipts WHERE tenant_id=? AND order_id=? ORDER BY rowid').all(o.tenant_id,o.id) as ReceiptRow[];
   const event=(o:OrderRow,a:Actor,action:string,receiptId:string|null=null)=>db.prepare('INSERT INTO ops_order_events(tenant_id,order_id,actor_id,action,receipt_id,at) VALUES(?,?,?,?,?,?)').run(o.tenant_id,o.id,a.oid,action,receiptId,now());
+  function transferred(o:OrderRow){
+    return db.prepare(`SELECT r.*,a.amount_cents AS applied FROM ops_transfer_posts p
+      JOIN ops_transfer_approvals a ON a.tenant_id=p.tenant_id AND a.receipt=p.receipt
+      JOIN ops_receipts r ON r.reference=p.receipt AND r.tenant_id=p.tenant_id
+      WHERE p.tenant_id=? AND p.target_id=?`).all(o.tenant_id,o.id) as (ReceiptRow & {applied:number})[];
+  }
+  function funding(o:OrderRow){
+    return [...receipts(o).map(r=>({reference:r.reference,amountCents:r.amount_cents,reconciled:reconciled(o,r)})),
+      ...transferred(o).map(r=>{
+        const source=db.prepare('SELECT * FROM ops_orders WHERE tenant_id=? AND id=?').get(o.tenant_id,r.order_id) as OrderRow;
+        return {reference:r.reference,amountCents:r.applied,reconciled:reconciled(source,r)};
+      })];
+  }
   function amounts(o:OrderRow,rs:ReceiptRow[]){
     const s=parse(o);
     const p:PaymentEvidence[]=rs.map(r=>({reference:r.bank_key,orderReference:o.reference,creditDate:r.credit_date,verifiedDate:r.receipt_date,amountCents:r.amount_cents,verifiedBy:r.verified_by,evidenceReference:r.evidence,confirmed:true}));
-    return paymentGate({reference:o.reference,invoiceReference:o.invoice_reference,approvedCents:s.invoice.totalCents,acceptedDate:o.accepted_date,approvedBy:o.created_by,lockedLineCount:s.lockedLineRefs.length,lockedLandedCents:s.lockedLandedCents},p);
+    const bankTotal=paymentGate({reference:o.reference,invoiceReference:o.invoice_reference,approvedCents:s.invoice.totalCents,acceptedDate:o.accepted_date,approvedBy:o.created_by,lockedLineCount:s.lockedLineRefs.length,lockedLandedCents:s.lockedLandedCents},p);
+    const transferredCents=transferred(o).reduce((sum,r)=>sum+r.applied,0);
+    const clearedCents=bankTotal.clearedCents+transferredCents;
+    return {transferredCents,clearedCents,outstandingCents:Math.max(0,s.invoice.totalCents-clearedCents),cleared:clearedCents===s.invoice.totalCents};
   }
   function safeReceipt(o:OrderRow,r:ReceiptRow){return {reference:r.reference,orderReference:o.reference,invoiceReference:o.invoice_reference,customerCode:parse(o).invoice.customerCode,customerName:parse(o).invoice.customerName,creditDate:r.credit_date,receiptDate:r.receipt_date,amountCents:r.amount_cents,cumulativeCents:r.cumulative_cents,outstandingCents:r.outstanding_cents};}
   type Candidate=AllocationLine & {standardCents:number;minimumCents:number};
@@ -100,8 +120,8 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
     return !item||(item.state==='Matched'&&item.receipt_reference===r.reference&&item.order_reference===o.reference&&item.amount_cents===r.amount_cents&&item.credit_date===r.credit_date);
   }
   function allocationView(o:OrderRow){
-    const approved=plan(o),rs=receipts(o),cs=candidates(o),ledger=entries(o);
-    const verified=rs.map(r=>({reference:r.reference,amountCents:r.amount_cents,reconciled:reconciled(o,r)}));
+    const approved=plan(o),cs=candidates(o),ledger=entries(o);
+    const verified=funding(o);
     const state=approved?allocationState(parse(o).invoice.totalCents,JSON.parse(approved.lines_json),verified,ledger.map(asAllocation)):null;
     const bankReviewRequired=verified.some(r=>!r.reconciled);
     return {candidates:cs,approved:!!approved,planApproval:approved?{actor:approved.approved_by,evidence:approved.evidence,at:approved.approved_at}:null,
@@ -124,10 +144,10 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
     if(prior){must(prior.order_id===o.id&&prior.receipt_reference===p.receiptReference&&prior.line_reference===p.lineReference&&prior.amount_cents===p.amountCents&&prior.evidence===p.evidence&&prior.actor_id===a.oid,'ALLOCATION_REQUEST_CONFLICT');return ok({order:view(o,a),allocationReference:prior.reference});}
     must(o.version===p.version,'STALE_ORDER');
     const approved=plan(o);must(approved,'ALLOCATION_PLAN_REQUIRED');
-    const rs=receipts(o),r=rs.find(x=>x.reference===p.receiptReference);
-    must(r,'INVALID_ALLOCATION_TARGET');must(reconciled(o,r),'BANK_REVIEW_REQUIRED');
+    const rs=funding(o),r=rs.find(x=>x.reference===p.receiptReference);
+    must(r,'INVALID_ALLOCATION_TARGET');must(r.reconciled,'BANK_REVIEW_REQUIRED');
     const id=randomUUID(),reference=ref('ALLOC',id),next={reference,receiptReference:p.receiptReference,lineReference:p.lineReference,amountCents:p.amountCents};
-    allocationState(parse(o).invoice.totalCents,JSON.parse(approved.lines_json),rs.map(x=>({reference:x.reference,amountCents:x.amount_cents})),[...entries(o).map(asAllocation),next]);
+    allocationState(parse(o).invoice.totalCents,JSON.parse(approved.lines_json),rs.map(x=>({reference:x.reference,amountCents:x.amountCents})),[...entries(o).map(asAllocation),next]);
     db.prepare('INSERT INTO ops_receipt_allocations VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(id,a.tid,o.id,p.requestId,reference,p.receiptReference,p.lineReference,p.amountCents,a.oid,p.evidence,now());
     db.prepare('UPDATE ops_orders SET version=version+1 WHERE id=? AND tenant_id=?').run(o.id,o.tenant_id);event(o,a,'receipt-allocated-to-invoice-line',r.id);
     return ok({order:view(order(o.id,o.tenant_id),a),allocationReference:reference},201);
@@ -307,8 +327,9 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
       ELSE 'Debit agrees - review required' END AS bankCheck
       FROM ops_cancel_refunds f LEFT JOIN ops_bank_items b ON b.tenant_id=f.tenant_id AND b.bank_key=f.bank_key
       WHERE f.tenant_id=? AND f.receipt_id=? ORDER BY f.rowid`).all(r.tenant_id,r.id);
-    return {reference:r.reference,amountCents:r.amount_cents,bankReference:r.bank_reference,refunds,
-      remainingCents:r.amount_cents-refunds.reduce((total,x)=>total+Number(x.amount_cents),0)};
+    const posted=db.prepare('SELECT a.amount_cents,p.posted_at FROM ops_transfer_posts p JOIN ops_transfer_approvals a ON a.receipt=p.receipt AND a.tenant_id=p.tenant_id WHERE p.tenant_id=? AND p.receipt=?').get(r.tenant_id,r.reference);
+    return {reference:r.reference,amountCents:r.amount_cents,bankReference:r.bank_reference,refunds,posted,
+      remainingCents:r.amount_cents-Number(posted?.amount_cents??0)-refunds.reduce((total,x)=>total+Number(x.amount_cents),0)};
   }
   function cancellationReview(tenant:string){
     const rows=db.prepare(`SELECT o.*,q.reference AS original,n.reference AS replacement,n.id AS nextId,n.status AS nextStatus
@@ -330,7 +351,7 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
         if(target&&o.nextStatus==='Accepted'&&amounts(target,receipts(target)).outstandingCents<=0)holds.push('Replacement already paid');
         const approval=db.prepare('SELECT invoice,amount_cents,consent,actor,recorded_at FROM ops_transfer_approvals WHERE tenant_id=? AND receipt=?').get(tenant,r.reference);
         const limit=target&&o.nextStatus==='Accepted'?Math.min(trace.remainingCents,amounts(target,receipts(target)).outstandingCents):0;
-        if(approval&&Number(approval.amount_cents)>limit)holds.push('Recheck approved amount');
+        if(approval&&!trace.posted&&Number(approval.amount_cents)>limit)holds.push('Recheck approved amount');
         return {...trace,holds,approval,limit,invoice:target?.invoice_reference};
       })}));
   }
@@ -351,7 +372,7 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
   function view(o:OrderRow,a:Actor){
     const s=parse(o),rs=receipts(o),p=amounts(o,rs),released=releasedLines(o).length,dispatched=dispatchedCount(o);
     return {id:o.id,reference:o.reference,invoiceReference:o.invoice_reference,invoiceDate:o.issue_date,acceptedDate:o.accepted_date,version:o.version,invoice:s.invoice,
-      verifiedCents:p.clearedCents,outstandingCents:p.outstandingCents,paymentStatus:p.cleared?'Cleared':p.clearedCents?'Partially paid':'Unpaid',
+      transferredCents:p.transferredCents,verifiedCents:p.clearedCents,outstandingCents:p.outstandingCents,paymentStatus:p.cleared?'Cleared':p.clearedCents?'Partially paid':'Unpaid',
       nextStep:released?'Head Office authorised '+released+' of '+s.invoice.lines.length+' hardware line(s); '+dispatched+' with manual dispatch recorded':p.cleared?'Await separate Head Office reconciliation and purchasing review':'Await verified bank credit',
       purchaseReleased:released>0&&released===s.invoice.lines.length,releasedHardwareLineCount:released,dispatchedHardwareLineCount:dispatched,receipts:rs.map(r=>safeReceipt(o,r)),
       ...(hasRole(a,'Admin')?{ownerId:o.owner_id,createdBy:o.created_by,quoteApprovedBy:s.quoteApprovedBy,lockedLandedCents:s.lockedLandedCents,lockedLineRefs:s.lockedLineRefs,allocation:allocationView(o),privateReceipts:rs.map(r=>({reference:r.reference,bankReference:r.bank_reference,evidence:r.evidence,verifiedBy:r.verified_by}))}:{})};
@@ -418,6 +439,21 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
       if(path===prefix+'supplier-dispatch-export'){must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);return write(()=>exportSupplierDispatch(a,id));}
       if(path===prefix+'supplier-release-export'){must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);return write(()=>exportSupplierPO(a,id));}
       if(path===prefix+'supplier-draft-export'){must(admin,'FORBIDDEN',403);const {id}=orderIdSchema.parse(payload);return write(()=>{const d=draftView(tenant,getDraft(tenant,id)),r=d.supplierConfirmation;return ok({draftCsv:csv([supplierDraftHeaders,...d.lines.map(l=>[d.reference,d.supplierCode,l.orderReference,l.invoiceReference,l.lineReference,l.supplierSku,l.quantity,rand(l.unitCostCents),rand(l.quantity*l.unitCostCents),d.status,d.supplierEvidence,d.createdBy,d.createdAt,r?.evidence??'',r?.confirmed_by??'',r?.confirmed_at??''])])});});}
+      if(path===prefix+'post-transfer'){
+        must(admin,'FORBIDDEN',403);
+        const p=z.object({receipt:z.string().min(1),invoice:z.string().min(1),amountCents:z.number().int().positive(),confirmed:z.literal(true)}).strict().parse(payload);
+        return write(()=>{
+          const x=cancellationReview(tenant).flatMap(c=>c.receipts).find(r=>r.reference===p.receipt);
+          must(x&&!x.posted&&!x.holds.length&&x.invoice===p.invoice&&x.approval?.invoice===p.invoice&&x.approval.amount_cents===p.amountCents&&x.approval.consent&&p.amountCents<=x.limit,'TRANSFER_HELD');
+          const target=db.prepare('SELECT * FROM ops_orders WHERE tenant_id=? AND invoice_reference=?').get(tenant,p.invoice) as OrderRow;
+          const source=db.prepare('SELECT * FROM ops_orders WHERE tenant_id=? AND id=(SELECT order_id FROM ops_receipts WHERE reference=?)').get(tenant,p.receipt) as OrderRow;
+          db.prepare('INSERT INTO ops_transfer_posts VALUES(?,?,?,?,?)').run(tenant,p.receipt,target.id,a.oid,now());
+          db.prepare('UPDATE ops_orders SET version=version+1 WHERE tenant_id=? AND id IN (?,?)').run(tenant,target.id,source.id);
+          event(source,a,'transfer-out:'+p.receipt);
+          event(target,a,'transfer-in:'+p.receipt);
+          return ok({posted:true,amountCents:p.amountCents},201);
+        });
+      }
       if(path===prefix+'authorise-transfer'){
         must(admin,'FORBIDDEN',403);
         const p=z.object({receipt:z.string().min(1),invoice:z.string().min(1),amountCents:z.number().int().positive(),
@@ -425,7 +461,7 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
         return write(()=>{
           const x=cancellationReview(tenant).flatMap(c=>c.receipts).find(r=>r.reference===p.receipt);
           must(x&&x.invoice===p.invoice&&!x.holds.length&&!x.approval,'TRANSFER_HELD');
-          const prior=db.prepare('SELECT COALESCE(SUM(amount_cents),0) AS total FROM ops_transfer_approvals WHERE tenant_id=? AND invoice=?').get(tenant,p.invoice);
+          const prior=db.prepare('SELECT COALESCE(SUM(amount_cents),0) AS total FROM ops_transfer_approvals a WHERE tenant_id=? AND invoice=? AND NOT EXISTS(SELECT 1 FROM ops_transfer_posts p WHERE p.tenant_id=a.tenant_id AND p.receipt=a.receipt)').get(tenant,p.invoice);
           const target=db.prepare('SELECT * FROM ops_orders WHERE tenant_id=? AND invoice_reference=?').get(tenant,p.invoice) as OrderRow;
           must(p.amountCents<=x.limit&&p.amountCents+Number(prior?.total)<=amounts(target,receipts(target)).outstandingCents,'TRANSFER_HELD');
           db.prepare('INSERT INTO ops_transfer_approvals VALUES(?,?,?,?,?,?,?)').run(tenant,p.receipt,p.invoice,p.amountCents,p.consent,a.oid,now());
@@ -474,7 +510,7 @@ export function createOrderWorkflow(db:DatabaseSync,clock:()=>number,write:<T>(f
     const order=db.prepare('SELECT * FROM ops_orders WHERE tenant_id=? AND quote_id=?').get(tenant,quoteId) as OrderRow|undefined;
     if(!order)return false;
     const rs=receipts(order);
-    return amounts(order,rs).cleared && rs.every(r=>reconciled(order,r));
+    return amounts(order,rs).cleared && funding(order).every(r=>r.reconciled);
   }
   return {handle,paymentCleared};
 }

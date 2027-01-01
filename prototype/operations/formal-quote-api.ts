@@ -214,6 +214,7 @@ export function createFormalQuoteWorkflow(db:DatabaseSync,clock:()=>number,write
           must(old.version===input.version,'STALE_QUOTE');const accepted=old.status==='Accepted';
           if(accepted){
             must(input.cancelAccepted===true,'EXPLICIT_CANCELLATION_REQUIRED');
+            must(!db.prepare('SELECT 1 FROM ops_transfer_posts p JOIN ops_orders o ON o.id=p.target_id WHERE o.tenant_id=? AND o.quote_id=?').get(tenant,old.id),'TRANSFER_REVERSAL_REQUIRED');
             const linked=db.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM ops_labour_tickets WHERE quote_id=?)
               OR EXISTS(SELECT 1 FROM ops_orders o WHERE o.quote_id=? AND o.tenant_id=? AND
                 (EXISTS(SELECT 1 FROM ops_receipts r WHERE r.order_id=o.id)
@@ -343,3 +344,4 @@ function nextQuoteReference(reference: string) {
   const revision = match ? Number(match[1]) + 1 : 1;
   return base + '-R' + String(revision).padStart(2, '0');
 }
+

@@ -295,3 +295,7 @@ Based on 5a1f3f9. Allow Head Office to match a late statement against an existin
 ## 2027-01-01 — Provisional transfer authorisation policy
 
 Based on 2f150e4. Willem confirmed Head Office authorisation and recorded customer consent per transfer. Development API records actor, time, consent reference, original receipt, amount and linked replacement invoice. One approval per receipt for this pilot. No posting or funding. Revalidate holds and balances before any future posting. Head Office Credit Transfer Review 729048 has manual inputs and 500 protected formulas verified by readback. 24 local tests passed including invalid consent, role, invoice, amount, replay and unchanged paid balance. Pending revocation, posting, independent permission and browser checks. Production unchanged.
+
+## 2027-01-01 — Development posting of approved credit
+
+Based on 86d683e. Separate Admin confirmation rechecks consent record, amount, linked invoice and holds. A posting uses the original receipt once, reduces refund capacity and supplies replacement funding without creating another bank receipt. Re-cancellation blocked pending reversal support. One posting per receipt. 24 available local tests passed, including synthetic R100, denial, replay, refund block and restart. UI syntax checked. Development Head Office manual posting fields K:M and status N, transfer review J and refund balance I verified across 1500 formulas. Still pending browser, separate account, reversals, automated workbook sync and export reconciliation. Production untouched.
