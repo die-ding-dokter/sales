@@ -58,3 +58,6 @@ Based on 86d683e. Separate Admin confirmation rechecks consent record, amount, l
 
 ### 2027-01-02 | Development authentication | a380fa0
 Private Codespace port 5173. Google button rendered after proxy validation fix. Node tests 28/28. Isolated Sheets roles 11/11. Fresh database outside Git. Pending Head Office activation, PTA invitation, real Google and Microsoft role checks and staging. Production unchanged.
+
+### 2027-01-02 | Google activation on 01bc71d
+Private Codespace only. Head Office Google activation showed Administrator and issued an associate invitation. After sign-out, PTA Google activation showed Associate with no admin controls, retained on refresh. No territory assigned. Authentication-only build. Sales and ticket integration, server-side role checks in the integrated build, Microsoft sign-in and staging remain pending. Sheets isolated tests remain separate. No production changes.
