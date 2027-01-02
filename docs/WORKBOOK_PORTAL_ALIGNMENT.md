@@ -233,3 +233,6 @@ Private Codespace port 5173. Google button rendered after proxy validation fix. 
 
 ### 2027-01-02 | Google activation on 01bc71d
 Private Codespace only. Head Office Google activation showed Administrator and issued an associate invitation. After sign-out, PTA Google activation showed Associate with no admin controls, retained on refresh. No territory assigned. Authentication-only build. Sales and ticket integration, server-side role checks in the integrated build, Microsoft sign-in and staging remain pending. Sheets isolated tests remain separate. No production changes.
+
+### 2027-01-02 | Customer pilot on a2cc140
+Workflow suite 46/46 passed. Local pre-pilot database backup passed integrity check. Private 5173 pilot retained PTA role after reload. Fictional lookup returned no match. Still open: full sales flow, service tickets, integrated access enforcement, Microsoft, independent restore rehearsal and release approval. Production unchanged.
