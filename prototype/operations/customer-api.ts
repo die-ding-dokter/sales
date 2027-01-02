@@ -37,7 +37,7 @@ type Row = { id: string; code: string; tenant_id: string; owner_id: string;
   name: string; email: string; phone: string; kind: Customer['kind'];
   created_at: string; updated_at: string; version: number; details_json: string };
 const routePrefix = '/api/operations/customers';
-const querySchema = z.object({ query: z.string().trim().min(2).max(160) }).strict();
+const querySchema = z.object({ query: z.string().trim().max(160).refine(q=>q.length!==1), offset: z.number().int().nonnegative().safe().optional() }).strict();
 const amendmentSchema = z.object({id:z.string().min(1).max(100),version:z.number().int().positive(),changes:z.object({name:z.string().optional(),email:z.string().optional(),phone:z.string().optional(),kind:z.enum(['Individual','Business']).optional(),...customerDetailsSchema.pick({customerType:true,contactPerson:true,province:true,deliveryAddress:true,billingAddress:true}).shape}).strict()}).strict();
 const auditSchema = z.object({ after: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional() }).strict();
 const normal = (value: string) => value.normalize('NFKC').toLowerCase();
@@ -244,11 +244,12 @@ export function createCustomerApi({auth, path, clock=Date.now, confirmationOrigi
       }
       if (pathname === routePrefix+'/search') {
         if (!hasRole(actor,'SalesRep','Manager','Admin')) throw new DomainError(403,'Sales access is required.');
-        const q=normal(querySchema.parse(payload).query);
+        const {query,offset=0}=querySchema.parse(payload);
+        const q=normal(query);
         const rows=db.prepare(`SELECT * FROM ops_customers WHERE tenant_id=?
           AND (lower(code)=? OR lower(id)=?
           OR instr(name_search,?)>0 OR instr(email_search,?)>0 OR instr(phone_search,?)>0)
-          ORDER BY name_search,id LIMIT 51`).all(actor.tid,q,q,q,q,q) as unknown as Row[];
+          ORDER BY name_search,id LIMIT 51 OFFSET ?`).all(actor.tid,q,q,q,q,q,offset) as unknown as Row[];
         const visible=rows.filter(r=>canSeeCustomer(actor,toCustomer(r)));
         return {status:200,body:{customers:visible.slice(0,50).map(r=>customerView(r,admin)),more:visible.length>50}};
       }

@@ -269,22 +269,32 @@ function customerError(error,epoch,target){
     error.code==='AMENDMENT_NOT_ACTIONABLE'?'The request has changed or requires Head Office review. Search again.':
     target==='customer-create-message'?'The request could not be confirmed. Search again before retrying.':'Request unavailable. Please try again.');
 }
-$('customer-search').addEventListener('submit',async event=>{
-  event.preventDefault();if(!actor||!customerEnabled||customerBusy)return;
-  const query=$('customer-query').value.trim();
-  if(query.length<2){message('customer-search-message','Enter at least two characters.');return;}
+$('customer-search').addEventListener('submit',event=>{
+  event.preventDefault();
+  searchCustomers($('customer-query').value.trim(),0);
+});
+async function searchCustomers(query,offset){
+  if(!actor||!customerEnabled||customerBusy)return;
+  if(query.length===1){message('customer-search-message','Enter at least two characters.');return;}
   const epoch=profileEpoch;
   customerLock(true);clearCustomerSelection();show('customer-new',false);show('customer-create-panel',false);
   $('customer-create').reset();$('customer-results').replaceChildren();message('customer-create-message');message('customer-search-message','Searching…');
   try{
-    const {customers,more}=await api('/api/operations/customers/search',{query});
+    const {customers,more}=await api('/api/operations/customers/search',{query,offset});
     if(epoch!==profileEpoch)return;
     renderCustomerResults(customers);
-    message('customer-search-message',more?'Showing the first 50 matches. Refine your search.':customers.length?customers.length+' matching customer(s). Select the correct record.':'No matching customer in your accessible records.');
+    for(const [label,start] of [['Previous',offset-50],['Next',offset+50]]){
+      if(start<0||(start>offset&&!more))continue;
+      const button=document.createElement('button');
+      button.type='button';button.textContent=label;
+      button.onclick=()=>{ $('customer-query').value=query; searchCustomers(query,start); };
+      $('customer-results').append(button);
+    }
+    message('customer-search-message',customers.length?'Customers '+(offset+1)+'–'+(offset+customers.length)+'. Select a record.':'No matching customer in your accessible records.');
     show('customer-new',!more);
   }catch(error){customerError(error,epoch,'customer-search-message');}
   finally{if(epoch===profileEpoch)customerLock(false);}
-});
+}
 $('customer-new').addEventListener('click',()=>{
   if(!actor||!customerEnabled||customerBusy)return;
   clearCustomerSelection();resetCustomerForm();message('customer-create-message');show('customer-create-panel');$('customer-name').focus();
