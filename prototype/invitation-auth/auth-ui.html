@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Die Ding Dokter | Development workspace</title>
+<link rel="stylesheet" href="/auth-ui.css">
+<script type="module" src="/auth-ui.js"></script>
+</head>
+<body>
+<header><div class="container header"><div class="name">Die Ding Dokter <span>Development workspace</span></div><button id="logout" class="secondary" hidden>Sign out</button></div></header>
+<main class="container">
+  <section id="loading" class="panel" aria-live="polite">Checking your session…</section>
+  <section id="login" class="panel login" hidden>
+    <h1>Sign in</h1>
+    <p>Use the Google account approved by Head Office. If activating for the first time, enter the invitation provided to you.</p>
+    <div id="invitation-entry"><label for="invitation">Invitation code <span class="muted">(first sign-in only)</span></label>
+    <input id="invitation" type="password" autocomplete="off" spellcheck="false" maxlength="43"></div>
+    <button type="button" id="begin-login">Continue to Google sign-in</button>
+    <div id="google-button" class="google-button"></div>
+    <p class="message" id="login-message" aria-live="polite"></p>
+    <button type="button" id="retry" class="secondary" hidden>Restart sign-in</button>
+    <details><summary>Development privacy notice</summary><p>This local test uses your verified Google email and account identifier to match an invitation and maintain an authenticated session. It uses a private local test database; Google credentials and session values are not displayed or retained in browser storage. No production records, Gmail, Drive or workbook access is requested. Contact Head Office about test-account data.</p></details>
+  </section>
+  <section id="workspace" hidden>
+    <div class="intro"><div><h1 id="workspace-heading"></h1><p id="whoami"></p></div><span class="pill" id="role"></span></div>
+    <p id="workspace-message" class="message" aria-live="polite"></p>
+    <section id="associate" class="panel" hidden>
+      <h2>Associate workspace</h2><p id="associate-status">Authentication is active. Sales and service-ticket data are not connected in this development build.</p>
+      <strong>Allocated territories</strong><p id="territories"></p>
+    </section>
+    <section id="customers" class="panel customer-panel" hidden aria-labelledby="customer-heading">
+      <div class="section-head"><div><h2 id="customer-heading">Customer register</h2><p id="customer-scope" class="muted"></p></div></div>
+      <div id="customer-pending-panel" hidden>
+        <div class="section-head"><h3>Pending customer confirmations</h3><button id="customer-pending-refresh" type="button" class="secondary">Refresh pending requests</button></div>
+        <p id="customer-pending-message" class="message" role="status"></p>
+        <div id="customer-pending-results" class="customer-results"></div>
+      </div>
+      <div class="customer-layout">
+        <div>
+          <h3>Find an existing customer</h3>
+          <form id="customer-search" autocomplete="off">
+            <label for="customer-query">Customer code, name, email or phone</label>
+            <div class="search-line"><input id="customer-query" placeholder="Leave blank to list all customers" minlength="2" maxlength="160"><button type="submit">Search</button></div>
+          </form>
+          <p id="customer-search-message" class="message" role="status"></p>
+          <div id="customer-results" class="customer-results"></div>
+          <button id="customer-new" type="button" class="secondary" hidden>Register a new customer</button>
+        </div>
+        <div id="customer-create-panel" class="customer-create" hidden>
+          <h3 id="customer-form-heading">New customer</h3>
+          <p id="customer-form-code" class="customer-code" hidden></p>
+          <p id="customer-form-help" class="muted">Register only if the customer does not already exist in your results.</p>
+          <form id="customer-create" autocomplete="off">
+            <label for="customer-name">Customer / business name</label><input id="customer-name" maxlength="160" required>
+            <label for="customer-kind">Customer type</label><select id="customer-kind"><option value="Private">Private</option><option>Business</option><option>SLA Retainer</option><option>Other</option></select>
+            <label for="customer-contact">Contact person</label><input id="customer-contact" maxlength="160">
+            <label for="customer-email">Email address</label><input id="customer-email" type="email" maxlength="254">
+            <label for="customer-phone">Telephone number</label><input id="customer-phone" type="tel" maxlength="40">
+            <small>Provide at least an email address or telephone number.</small>
+            <label for="customer-province">Province</label><select id="customer-province"><option value="">Select province</option><option>Eastern Cape</option><option>Free State</option><option>Gauteng</option><option>KwaZulu-Natal</option><option>Limpopo</option><option>Mpumalanga</option><option>Northern Cape</option><option>North West</option><option>Western Cape</option></select>
+            <label for="customer-delivery">Delivery / site address</label><input id="customer-delivery" maxlength="500">
+            <label for="customer-billing">Billing address</label><input id="customer-billing" maxlength="500">
+            <div id="customer-internal-fields"><label for="customer-status">Status</label><select id="customer-status"><option>Lead</option><option>Active</option><option>Inactive</option></select>
+            <label for="customer-follow-up">Follow-up date</label><input type="date" id="customer-follow-up">
+            <label for="customer-notes">Notes</label><input id="customer-notes" maxlength="2000"></div>
+            <div class="customer-actions"><button type="submit" id="customer-submit">Register customer</button><button id="customer-cancel" type="button" class="secondary">Cancel</button></div>
+          </form>
+          <p id="customer-create-message" class="message" role="status"></p>
+        </div>
+        <aside id="customer-selected" class="customer-selected" hidden>
+          <h3>Selected customer</h3>
+          <strong id="selected-name"></strong>
+          <p id="selected-code" class="customer-code"></p>
+          <p id="selected-contact"></p>
+          <small>Use this customer code for future correspondence. Continue below to record needs and prepare a proposal.</small>
+          <p id="selected-confirmation" class="confirmation-state" hidden></p>
+          <div class="customer-actions"><button id="customer-edit" type="button">Amend details</button><button id="customer-resend" type="button" class="secondary" hidden>Retry / replace confirmation email</button><button id="customer-cancel-amendment" type="button" class="danger" hidden>Cancel pending request</button><button id="customer-clear" type="button" class="secondary">Clear selection</button></div>
+        </aside>
+      </div>
+    </section>
+    <section id="catalogue-publisher" class="panel" hidden>
+      <h2>Publish approved catalogue</h2>
+      <p class="muted">Head Office only: download the safe V7_Catalog_Export tab as CSV. Never upload the supplier or pricing workbooks. Publishing replaces the previous development snapshot; existing proposals remain unchanged.</p>
+      <p id="catalogue-status" role="status"></p>
+      <button id="catalogue-refresh" type="button" class="secondary">Check catalogue status</button>
+      <form id="catalogue-publish"><label for="catalogue-file">Approved export CSV</label><input id="catalogue-file" type="file" accept=".csv,text/csv" required><button type="submit">Publish catalogue</button></form>
+      <p id="catalogue-publish-message" class="message" role="status"></p>
+    </section>
+    <section id="bank-panel" class="panel" hidden>
+      <h2>Head Office — bank reconciliation</h2>
+      <p class="muted">Stage daily Capitec transactions and compare with the final monthly statement. Import never clears payment. Retain the original statement privately. Original daily Capitec CSV files are recognised for a read-only format check; posting from the raw format is disabled until transaction identity, dates, amount and fee conventions are verified. The previously validated four-column CSV remains available for controlled staging.</p>
+      <form id="bank-import" autocomplete="off">
+        <div class="sales-fields">
+          <div><label for="bank-month">Statement month</label><input id="bank-month" type="month" required></div>
+          <div><label for="bank-kind">Statement type</label><select id="bank-kind"><option>Daily</option><option>Monthly</option></select></div>
+        </div>
+        <label for="bank-source">Private original statement evidence reference</label><input id="bank-source" required minlength="3" maxlength="500">
+        <label for="bank-file">Original daily Capitec ZIP or CSV, or validated normalized CSV</label><input id="bank-file" type="file" accept=".csv,.zip,text/csv,application/zip" required>
+        <div id="bank-balances" class="sales-fields" hidden>
+          <div><label for="bank-opening">Opening balance (R)</label><input id="bank-opening" type="number" step="0.01"></div>
+          <div><label for="bank-closing">Closing balance (R)</label><input id="bank-closing" type="number" step="0.01"></div>
+        </div>
+        <button type="submit">Inspect or stage statement</button>
+      </form>
+      <div class="customer-actions"><button id="bank-refresh" type="button" class="secondary">Refresh month</button><button id="bank-export" type="button" class="secondary">Export private workbook registers</button></div>
+      <p id="bank-message" role="status" class="message"></p><div id="bank-exports"></div>
+      <h3>Statement imports</h3><div id="bank-batches"></div><div id="bank-report"></div>
+      <h3>Daily transactions</h3><div id="bank-list" class="customer-results"></div>
+      <button id="bank-more" type="button" class="secondary" hidden>More transactions</button>
+    </section>
+    <section id="receiving-panel" class="panel" hidden>
+      <h2>Goods receiving</h2>
+      <p>Confirm physical receipt at your assigned location. Discrepancies go to Head Office; this does not release stock to customers or trigger payment.</p>
+      <label for="receiving-query">Receiving reference or product</label>
+      <input id="receiving-query" type="search" maxlength="160">
+      <button type="button" id="receiving-refresh">Refresh receiving queue</button>
+      <p id="receiving-message" role="status"></p>
+      <div id="receiving-admin" hidden></div>
+      <div id="receiving-assignments"></div>
+    </section>
+    <section id="sales-workspace" class="panel" hidden>
+      <h2>Needs assessment → product selection → proposal</h2>
+      <p id="sales-customer" class="customer-code"></p>
+      <p id="sales-message" class="message" role="status"></p>
+      <form id="needs-form" autocomplete="off">
+        <h3>1. Record customer requirements</h3>
+        <label for="needs-requirement">Intended use and requirements (shown on proposal)</label><textarea id="needs-requirement" minlength="3" maxlength="1200" rows="3" required></textarea>
+        <div class="sales-fields">
+          <div><label for="needs-category">Product category</label><select id="needs-category"></select></div>
+          <div><label for="needs-brand">Preferred brand (optional)</label><input id="needs-brand" maxlength="100"></div>
+          <div><label for="needs-condition">Condition</label><select id="needs-condition"></select></div>
+          <div><label for="needs-ram">Minimum RAM (GB)</label><input id="needs-ram" type="number" min="0" max="4096" step="1"></div>
+          <div><label for="needs-budget">Maximum unit budget (R)</label><input id="needs-budget" type="number" min="0.01" max="1000000" step="0.01"></div>
+          <div><label for="needs-followup">Next follow-up date</label><input id="needs-followup" type="date"></div>
+        </div>
+        <button type="submit">Save needs &amp; find products</button>
+      </form>
+      <div id="sales-products" hidden>
+        <h3>2. Select products</h3><p id="assessment-summary"></p>
+        <form id="product-search"><div class="sales-fields"><div><label for="product-mode">Search mode</label><select id="product-mode"><option value="suggested">Suggested matches</option><option value="browse">Browse add-ons / alternatives</option></select></div>
+        <div><label for="product-category">Browse category</label><select id="product-category"></select></div><div><label for="product-query">Search description or code</label><input id="product-query" maxlength="160"></div></div><button type="submit">Search catalogue</button></form>
+        <p id="product-message" role="status"></p><div id="product-results" class="sales-results"></div>
+        <h3>3. Prepare proposal</h3><div id="proposal-lines"></div><p id="proposal-total"></p>
+        <button id="proposal-create" type="button" disabled>Generate proposal draft</button>
+      </div>
+      <article id="proposal-preview" class="proposal-preview" hidden>
+        <h2>Die Ding Dokter (Pty) Ltd</h2><h3>Product proposal — estimate only</h3>
+        <div id="proposal-content"></div>
+        <button id="proposal-print" class="secondary no-print" type="button">Print / save PDF</button>
+        <div id="proposal-export" class="no-print" hidden><p class="muted">Head Office: export to the private V7 registers. Check existing references before appending rows as values; do not import into live data or duplicate an existing draft.</p><button id="proposal-export-button" type="button" class="secondary">Export Sheets rows</button><div id="proposal-export-links"></div></div>
+      </article>
+      <section id="quote-workflow" class="panel" hidden>
+        <h3>4. Formal quotation</h3>
+        <p id="quote-status" role="status"></p>
+        <p id="quote-message" class="message" role="status"></p>
+        <form id="quote-request-form" hidden><div id="quote-waiver-field" hidden><label for="quote-waiver">Own commission to give up (R, optional)</label><input id="quote-waiver" type="number" min="0" step="0.01" value="0"></div><button type="submit" id="quote-request-button">Request formal quotation</button></form>
+        <form id="quote-review-form" hidden>
+          <h4>Head Office — verify private V7 pricing and supplier stock</h4>
+          <p class="muted">Use current approved V7_Pricing and V7_Product_Review evidence. Recheck supplier stock for this quotation; do not use catalogue availability as a stock promise.</p>
+          <div id="quote-review-lines"></div>
+          <div class="sales-fields">
+            <div><label for="quote-owner-waiver">Approved original associate waiver (R)</label><input id="quote-owner-waiver" type="number" min="0" step="0.01" value="0" required></div>
+            <div><label for="quote-second">Second associate (agreed split)</label><select id="quote-second"><option value="">No split</option></select></div>
+            <div><label for="quote-split">Second allocation (R)</label><input id="quote-split" type="number" min="0" step="0.01" value="0" required></div>
+            <div><label for="quote-second-waiver">Agreed second waiver (R)</label><input id="quote-second-waiver" type="number" min="0" step="0.01" value="0" required></div>
+            <div><label for="quote-company-reduction">Head Office margin reduction (R)</label><input id="quote-company-reduction" type="number" min="0" step="0.01" value="0" required></div>
+            <div><label for="quote-delivery-mode">Delivery arrangement</label><select id="quote-delivery-mode"><option>Collection</option><option>Courier</option></select></div>
+            <div><label for="quote-delivery-charge">Confirmed delivery charge (R)</label><input id="quote-delivery-charge" type="number" min="0" step="0.01" value="0" required></div>
+          </div>
+          <label for="quote-approval-evidence">Approval / pricing / split / delivery evidence (private reference)</label><textarea id="quote-approval-evidence" required maxlength="500" rows="2"></textarea>
+          <button type="submit">Calculate approval preview</button>
+          <div id="quote-review-result" hidden><div id="quote-calculation"></div><button id="quote-approve" type="button">Approve and issue formal quotation</button></div>
+        </form>
+        <article id="formal-quote-document" class="proposal-preview" hidden>
+          <h2>Die Ding Dokter (Pty) Ltd</h2><h3>Formal quotation</h3>
+          <div id="formal-quote-content"></div>
+          <p class="no-print" id="quote-personal-commission"></p>
+          <button class="secondary no-print" type="button" id="quote-print">Print / save quotation PDF</button>
+        </article>
+        <div id="quote-controls" hidden>
+          <button type="button" class="secondary" id="quote-send" hidden>Send / replace customer decision link</button>
+          <p id="quote-delivery-status" class="muted"></p>
+          <button type="button" class="secondary" id="quote-cancel" hidden>Cancel quotation</button>
+          <button type="button" class="secondary" id="quote-export-button" hidden>Export quotation records to Sheets</button><div id="quote-export-links"></div>
+        </div>
+        <form id="quote-decision-form" hidden>
+          <h4>Record a customer's response</h4>
+          <p class="muted">Only record an actual decision communicated by the customer. Retain the source evidence. Acceptance is not payment clearance.</p>
+          <div class="sales-fields">
+            <div><label for="quote-decision">Decision</label><select id="quote-decision"><option>Accepted</option><option>Declined</option></select></div>
+            <div><label for="quote-channel">Method</label><select id="quote-channel"><option>Email</option><option>Telephone</option><option>Signed document</option><option>In person</option></select></div>
+            <div><label for="quote-contact">Customer / authorised contact</label><input id="quote-contact" required maxlength="160"></div>
+            <div><label for="quote-response-date">Date of decision</label><input id="quote-response-date" type="date" required></div>
+          </div>
+          <label for="quote-response-evidence">Evidence reference / notes</label><textarea id="quote-response-evidence" required maxlength="500" rows="2"></textarea>
+          <button type="submit">Record customer decision</button>
+        </form>
+        <section id="order-stage" class="panel" hidden>
+          <h3>Order, invoice and receipts</h3>
+          <p id="order-status" role="status"></p><p id="order-message" role="status" class="message"></p>
+          <button id="order-refresh" type="button" class="secondary">Refresh order</button>
+          <button id="order-issue" type="button" hidden>Issue order and invoice</button>
+          <button id="order-invoice" type="button" class="secondary" hidden>View invoice</button>
+          <form id="order-credit-form" hidden>
+            <h4>Head Office: verify Capitec bank credit</h4><p class="muted">Confirm against the bank statement, not a screenshot or customer proof of payment. One receipt per unique credit; no PO release in this stage.</p>
+            <div class="sales-fields">
+              <div><label for="order-bank-reference">Unique bank transaction reference</label><input id="order-bank-reference" required minlength="3" maxlength="160"></div>
+              <div><label for="order-credit-date">Bank credit date</label><input id="order-credit-date" type="date" required></div>
+              <div><label for="order-credit-amount">Cleared amount (R)</label><input id="order-credit-amount" type="number" min="0.01" step="0.01" required></div>
+              <div><label for="order-credit-evidence">Private reconciliation evidence reference</label><input id="order-credit-evidence" required minlength="3" maxlength="500"></div>
+            </div>
+            <label><input id="order-credit-confirm" type="checkbox" required class="inline-check"> Independently verified this cleared bank credit</label>
+            <button type="submit">Verify credit and issue receipt</button>
+          </form>
+          <div id="order-receipts" class="customer-actions"></div>
+          <section id="order-allocation" class="panel" hidden>
+            <h4>Head Office: allocate verified payment</h4>
+            <p id="allocation-status" role="status"></p>
+            <div id="allocation-lines"></div>
+            <form id="allocation-plan-form" hidden>
+              <p class="muted">Assign the locked invoice total to its lines. Any approved discounts must be assigned explicitly; amounts may not go below landed cost. Approval locks the plan.</p>
+              <div id="allocation-plan-lines"></div>
+              <label for="allocation-plan-evidence">Approval evidence reference</label><input id="allocation-plan-evidence" required minlength="3" maxlength="500">
+              <button type="submit">Lock invoice allocation plan</button>
+            </form>
+            <form id="allocation-credit-form" hidden>
+              <div class="sales-fields">
+                <div><label for="allocation-receipt">Verified receipt</label><select id="allocation-receipt" required></select></div>
+                <div><label for="allocation-line">Invoice line</label><select id="allocation-line" required></select></div>
+                <div><label for="allocation-amount">Allocate (R)</label><input id="allocation-amount" type="number" min="0.01" step="0.01" required></div>
+                <div><label for="allocation-evidence">Private allocation evidence</label><input id="allocation-evidence" required minlength="3" maxlength="500"></div>
+              </div>
+              <button type="submit">Allocate verified credit</button>
+            </form>
+            <button type="button" id="allocation-suppliers" class="secondary">Review paid hardware by supplier</button>
+            <div id="allocation-supplier-results"></div>
+          </section>
+          <article id="order-document" class="proposal-preview" hidden><h2>Die Ding Dokter (Pty) Ltd</h2><h3 id="order-document-title"></h3><div id="order-document-content"></div><button type="button" id="order-print" class="secondary no-print">Print / save document PDF</button></article>
+          <button id="order-export" type="button" class="secondary" hidden>Export order records to Sheets</button><div id="order-exports"></div>
+        </section>
+      </section>
+      <div class="section-head"><h3>Saved needs and proposals</h3><button id="sales-history" class="secondary" type="button">Refresh history</button></div>
+      <div id="sales-history-results" class="sales-results"></div>
+    </section>
+    <section id="admin" hidden>
+      <div class="grid">
+        <div class="panel">
+          <h2>Register approved associate</h2>
+          <form id="register">
+            <label for="name">Name</label><input id="name" required maxlength="160" autocomplete="off">
+            <label for="email">Approved Gmail address</label><input id="email" type="email" required maxlength="254" autocomplete="off">
+            <label for="new-territories">Territories <span class="muted">(comma-separated)</span></label><input id="new-territories" maxlength="300" autocomplete="off">
+            <button type="submit">Register associate</button>
+          </form>
+        </div>
+        <div class="panel invite" hidden id="invite-panel">
+          <h2>Private invitation</h2>
+          <p id="invite-description"></p>
+          <label for="invite-link">Development invitation link</label>
+          <input id="invite-link" type="password" readonly autocomplete="off">
+          <button type="button" id="copy-invite">Copy private link</button>
+          <button type="button" id="clear-invite" class="secondary">Clear invitation</button>
+          <small>This localhost link works only on this development machine. Do not post publicly. Real associate delivery will be enabled after hosting review.</small>
+        </div>
+      </div>
+      <section class="panel accounts"><div class="section-head"><h2>Approved users</h2><button id="refresh-users" class="secondary">Refresh</button></div><div class="table-wrap"><table><thead><tr><th>Name / email</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody id="users"></tbody></table></div></section>
+      <section class="panel"><div class="section-head"><h2>Access audit</h2><button id="refresh-audit" class="secondary">View audit</button></div><div id="audit" class="audit"></div></section>
+    </section>
+  </section>
+</main>
+</body>
+</html>
+

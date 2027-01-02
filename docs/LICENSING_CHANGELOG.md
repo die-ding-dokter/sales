@@ -1,0 +1,5 @@
+# Licensing changelog
+
+## 2026-12-31 — Microsoft and volume licensing in USD
+Willem requests automatic daily retrieval at 05:00 SAST, rounding ZAR per USD upward to a whole rand before multiplying USD cost. Development commit 4781e781d8d75c00ea004ae86bce2ebc154f7a88 uses 05:00 to next 05:00 exclusive, one persisted rate per pricing day. Both development workbooks verified Africa/Johannesburg. Two local fixture tests passed including boundary, replay, conversion and bad data. No live connection.
+Provisional settings: Open Exchange Rates adapter, maximum age two hours, retry after one minute on failure, hold new USD pricing and alert Head Office. Startup attempts catch-up if missing. Confirm provider, business usage rights, weekend handling and settlement fees. Pending persistent service, alerts, live retrieval, private workbook rate register, licensing catalogue and approved margin rules, immutable quotation snapshot, renewal and invoice integration and end-to-end testing. Never recalculate issued documents. Keep USD costs and raw rates private. No deployment.

@@ -1,3 +1,4 @@
+import { legacyCostAccess } from '../../shared/operations-rules.js';
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from '@azure/functions';
 import { CosmosClient, Container, OperationInput, Resource } from '@azure/cosmos';
 import { DefaultAzureCredential } from '@azure/identity';
@@ -69,6 +70,8 @@ async function handler(req: HttpRequest, ctx: InvocationContext): Promise<HttpRe
     catch (e) { if (e instanceof DomainError) throw e; throw new DomainError(401, 'Your session could not be verified. Sign in again.'); }
     const path = req.params.path ?? '';
     if (path === 'session' && req.method === 'GET') return json(200, { actor, settings: commercialSettings() });
+    // Legacy records expose direct costs; fail closed until the approved catalogue migration.
+    if (!legacyCostAccess(actor.roles)) throw new DomainError(403, 'Legacy cost-bearing opportunity records are restricted to Head Office during reconciliation.');
     if (path === 'opportunities' && req.method === 'GET') {
       const cursor = req.query.get('cursor') ?? undefined;
       if (cursor && cursor.length > 16000) throw new DomainError(400, 'Invalid page cursor.');
@@ -115,3 +118,4 @@ async function handler(req: HttpRequest, ctx: InvocationContext): Promise<HttpRe
   }
 }
 app.http('sales', { methods: ['GET', 'POST', 'OPTIONS'], authLevel: 'anonymous', route: '{*path}', handler });
+

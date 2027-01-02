@@ -1,0 +1,22 @@
+name: Operations development validation
+on:
+  push:
+    branches: [operations-development]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npx playwright install --with-deps chromium
+      - run: node --import tsx --test prototype/operations/formal-quote.browser-smoke.mjs
