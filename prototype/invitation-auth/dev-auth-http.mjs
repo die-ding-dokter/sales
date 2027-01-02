@@ -79,7 +79,7 @@ export function createDevAuthServer({service,clientId,origin='http://localhost:5
       const fetchSite=req.headers['sec-fetch-site'];
       // Private Codespaces rewrites Origin while preserving the external referrer.
       const proxyOrigin = privateCodespace && host==="localhost:5173" && forwardedHost===url.host && forwardedProto==="https" &&
-        req.headers.origin==="https://localhost:5173" && fetchSite==="same-origin" && req.headers.referer===origin+"/";
+        ["https://localhost:5173","http://localhost:5173"].includes(req.headers.origin) && fetchSite==="same-origin" && req.headers.referer===origin+"/";
       const validOrigin = req.headers.origin===origin || proxyOrigin;
       if(req.method==='POST'&&(!validOrigin||(fetchSite!==undefined&&fetchSite!=='same-origin'))){respond(res,403,{error:'FORBIDDEN'});return;}
       const requestUrl=new URL(req.url,origin);
