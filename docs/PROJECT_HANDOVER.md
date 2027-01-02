@@ -77,3 +77,6 @@ Previous restart flags were ignored by both committed launchers. Both now select
 - [ ] Set up a restricted staging site based on operations-development. Proposed sales-dev repository and dev.diedingdokter.co.za address. Verify private access, independent backend, test database and costs before publishing. Use fictional records. Leave www and sales production unchanged.
 - [ ] Prepare the portal as a reusable product for other businesses. Retain a common maintained core and make branding, document templates, permissions, workflows, pricing and integrations configurable per customer. Use staging to demonstrate a second fictional business. Verify separation of data, credentials and backups, and test upgrades without losing custom settings. Decide hosting and commercial terms later.
 Willem requested tracking only. Neither deployment nor commercial launch is approved by this entry. Review configuration boundaries as features are built.
+
+### 2027-01-02 | Development authentication | a380fa0
+Private Codespace port 5173. Google button rendered after proxy validation fix. Node tests 28/28. Isolated Sheets roles 11/11. Fresh database outside Git. Pending Head Office activation, PTA invitation, real Google and Microsoft role checks and staging. Production unchanged.
