@@ -77,11 +77,15 @@ export function createDevAuthServer({service,clientId,origin='http://localhost:5
       const matchingForwarded=!privateCodespace||((forwardedHost===undefined||forwardedHost===url.host)&&(forwardedProto===undefined||forwardedProto==='https'));
       if(!allowedAddresses.has(req.socket.remoteAddress)||!matchingHost||!matchingForwarded){respond(res,403,{error:'FORBIDDEN'});return;}
       const fetchSite=req.headers['sec-fetch-site'];
-      if(req.method==='POST'&&(req.headers.origin!==origin||(fetchSite!==undefined&&fetchSite!=='same-origin'))){respond(res,403,{error:'FORBIDDEN'});return;}
+      // Private Codespaces rewrites Origin while preserving the external referrer.
+      const proxyOrigin = privateCodespace && host==="localhost:5173" && forwardedHost===url.host && forwardedProto==="https" &&
+        req.headers.origin==="https://localhost:5173" && fetchSite==="same-origin" && req.headers.referer===origin+"/";
+      const validOrigin = req.headers.origin===origin || proxyOrigin;
+      if(req.method==='POST'&&(!validOrigin||(fetchSite!==undefined&&fetchSite!=='same-origin'))){respond(res,403,{error:'FORBIDDEN'});return;}
       const requestUrl=new URL(req.url,origin);
       if(requestUrl.origin!==origin||requestUrl.search||requestUrl.hash){respond(res,400,{error:'INVALID_REQUEST'});return;}
       const path=requestUrl.pathname;
-      if(path.startsWith('/api/')&&((req.headers.origin!==undefined&&req.headers.origin!==origin)||fetchSite==='cross-site'||fetchSite==='same-site')){respond(res,403,{error:'FORBIDDEN'});return;}
+      if(path.startsWith('/api/')&&((req.headers.origin!==undefined&&!validOrigin)||fetchSite==='cross-site'||fetchSite==='same-site')){respond(res,403,{error:'FORBIDDEN'});return;}
       const cookies=readCookies(req,[COOKIE,BINDING]),session=cookies.get(COOKIE);
       if(req.method==='GET'&&frontend.has(path)){
         if(!operations&&(path==='/confirm'||path==='/customer-confirm.js'||path==='/quote-response'||path==='/quote-response.js')){respond(res,404,{error:'NOT_FOUND'});return;}

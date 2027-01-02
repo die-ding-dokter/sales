@@ -81,3 +81,21 @@ test('loopback UI serves only explicit no-store assets with restrictive policy; 
   assert.match(html,/id="admin" hidden/);
   assert.match(html,/id="workspace" hidden/);
 });
+
+test("Codespace proxy requires the exact external context for rewritten origin", async t => {
+  const host = "demo-5173.app.github.dev", origin = "https://" + host;
+  const server = createDevAuthServer({origin, privateCodespace:true,
+    env:{CODESPACES:"true", CODESPACE_NAME:"demo", GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:"app.github.dev"},
+    clientId:"demo.apps.googleusercontent.com", service:{prepareLogin:()=>({nonce:"fixture"})}});
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  t.after(()=>server.close());
+  const status = overrides => new Promise((resolve,reject)=>{
+    const headers = {host:"localhost:5173",origin:"https://localhost:5173",referer:origin+"/",
+      "x-forwarded-host":host,"x-forwarded-proto":"https","sec-fetch-site":"same-origin","content-type":"application/json",...overrides};
+    const req = request({host:"127.0.0.1",port:server.address().port,path:"/api/auth/challenge",method:"POST",headers},res=>{res.resume(); resolve(res.statusCode)});
+    req.on("error",reject); req.end("{}");
+  });
+  assert.equal(await status({}),200);
+  for (const change of [{referer:""},{referer:"https://other.invalid/"},{"sec-fetch-site":"cross-site"},{"x-forwarded-host":"other.invalid"},{"x-forwarded-proto":"http"},{origin:"null"}])
+    assert.equal(await status(change),403);
+});
